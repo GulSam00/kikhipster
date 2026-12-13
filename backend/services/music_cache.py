@@ -39,18 +39,29 @@ MISSING_TTL_DAYS = 1
 DETAIL_TTL_DAYS = 30
 LISTING_TTL_DAYS = 1
 
+# **트랙 0개로 끝난 앨범 상세**의 TTL — 1시간(이슈 20261119-1455, 2026-12-13 결정).
+#
+# 0곡은 "이 앨범은 원래 곡이 없다"가 아니라 "이번엔 어느 판에서도 못 찾았다"는 뜻이라
+# `album_tracks` 의 30일에 넣으면 고쳐진 뒤에도 한 달 내내 빈 상세가 나간다. 그렇다고
+# 아예 저장하지 않으면 그런 앨범을 열 때마다 iTunes 를 여러 번 다시 불러 호출 제한(분당
+# 약 20회)을 같이 쓰는 검색까지 403 을 맞는다. 그 사이의 값으로 1시간을 둔다.
+# 별도 item_type(`album_tracks_empty`)으로 두는 이유는 이 표 한 곳이 TTL 정본이어야
+# 조회와 정리(purge)가 어긋나지 않기 때문이다(위 주석의 사고).
+EMPTY_DETAIL_TTL_DAYS = 1 / 24
+
 # item_type 별 payload 유효 기간. **조회와 정리가 같은 표를 본다.**
 #
 # 처음엔 TTL을 읽는 쪽(라우터가 인자로 넘김)과 지우는 쪽(purge가 자체 기준 사용)에
 # 나눠 뒀는데, 목록류를 1일로 줄였을 때 purge 쪽이 따라오지 않아 하루면 무효가 되는 행이
 # 29일 더 남았다. 한 곳에서 정의해 그런 어긋남을 없앤다.
-ITEM_TYPE_TTL_DAYS = {
+ITEM_TYPE_TTL_DAYS: dict[str, float] = {
     # 배치 조회 (services/music_api.py 의 _map_album / _map_track 결과)
     "album": CACHE_TTL_DAYS,
     "track": CACHE_TTL_DAYS,
     # 단건 상세 — 사실상 불변
     "artist_detail": DETAIL_TTL_DAYS,
     "album_tracks": DETAIL_TTL_DAYS,
+    "album_tracks_empty": EMPTY_DETAIL_TTL_DAYS,
     # 단건 목록 — 신보가 나오면 바뀐다
     "artist_albums": LISTING_TTL_DAYS,
     "artist_top_tracks": LISTING_TTL_DAYS,
@@ -61,7 +72,7 @@ ITEM_TYPE_TTL_DAYS = {
 DEFAULT_TTL_DAYS = CACHE_TTL_DAYS
 
 
-def ttl_for(item_type: str) -> int:
+def ttl_for(item_type: str) -> float:
     return ITEM_TYPE_TTL_DAYS.get(item_type, DEFAULT_TTL_DAYS)
 
 
