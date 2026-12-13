@@ -182,6 +182,19 @@ def test_legacy_zero_track_row_under_album_tracks_is_ignored(fake_itunes):
     assert len(fake.requests) > 0
 
 
+def test_album_detail_borrowed_from_sibling_is_cached_under_kr_id(fake_itunes):
+    fake, client = fake_itunes
+    _seed_kr_only(fake, with_sibling=True)
+
+    first = client.get(f"/api/music/albums/{KR_ONLY}/tracks").json()
+    assert first["album"]["id"] == KR_ONLY
+    assert [t["name"] for t in first["tracks"]] == ["Supernova"]
+    fake.reset_calls()
+
+    assert client.get(f"/api/music/albums/{KR_ONLY}/tracks").json() == first
+    assert fake.requests == []
+
+
 # ── 검색은 US, 이름은 KR lookup ──────────────────────────────────────────────
 
 
