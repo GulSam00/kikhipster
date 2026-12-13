@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Awaitable, Callable
+from typing import Awaitable, Callable, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
@@ -111,6 +111,8 @@ async def _detail_with_cache(
     key: str,
     fetch: Callable[[], Awaitable[dict]],
     model: type[BaseModel],
+    is_empty: Optional[Callable[[dict], bool]] = None,
+    empty_item_type: Optional[str] = None,
 ) -> dict:
     """단건 조회 경로의 캐시 래퍼. 배치 경로와 같은 테이블을 쓰되 item_type 으로 갈린다.
 
@@ -119,17 +121,37 @@ async def _detail_with_cache(
     캐시를 스키마로 한 번 검증하는 이유는 배치 경로와 같다 — 매핑이나 스키마가 바뀌면
     예전 payload가 더는 안 맞고, 그대로 돌려주면 직렬화에서 500이 난다. 검증에 실패하면
     미스로 취급해 다시 받아오고 덮어쓴다.
+
+    **빈 결과는 짧게 따로 둔다** — `is_empty` 와 `empty_item_type` 을 같이 넘기면, `is_empty` 가
+    참인 결과는 `item_type` 이 아니라 `empty_item_type`(TTL 이 짧은 타입)에 저장한다.
+    지금은 앨범 상세의 0곡 결과만 해당한다(이슈 20261119-1455). 그리고 `item_type` 쪽에서
+    읽은 값이 비어 있으면 **무시한다** — 이 규칙 전에 30일짜리로 저장된 0곡 행이 DB 를
+    지우지 않고도 자연히 다시 시도되게 하려는 것이다(새 코드는 그 자리에 빈 값을 쓰지 않는다).
     """
-    cached = await run_in_threadpool(get_cached_one, db, item_type, key)
-    if cached is not None:
+    if (is_empty is None) != (empty_item_type is None):
+        raise ValueError("is_empty 와 empty_item_type 은 함께 넘긴다")
+
+    def _usable(payload: Optional[dict]) -> bool:
+        if payload is None:
+            return False
         try:
-            model.model_validate(cached)
-            return cached
+            model.model_validate(payload)
         except Exception:
-            pass
+            return False
+        return True
+
+    cached = await run_in_threadpool(get_cached_one, db, item_type, key)
+    if _usable(cached) and not (is_empty is not None and is_empty(cached)):
+        return cached
+
+    if empty_item_type is not None:
+        cached_empty = await run_in_threadpool(get_cached_one, db, empty_item_type, key)
+        if _usable(cached_empty):
+            return cached_empty
 
     data = await fetch()
-    await run_in_threadpool(put_cached_one, db, item_type, key, data)
+    target = empty_item_type if is_empty is not None and is_empty(data) else item_type
+    await run_in_threadpool(put_cached_one, db, target, key, data)
     return data
 
 
@@ -319,7 +341,14 @@ async def get_album_tracks(
     market: str = Query("KR", description="마켓 코드"),
     db: Session = Depends(get_db),
 ):
-    """앨범 상세 + 트랙 목록. 발매된 앨범의 트랙 구성은 바뀌지 않아 길게 캐시한다."""
+    """앨범 상세 + 트랙 목록. 발매된 앨범의 트랙 구성은 바뀌지 않아 길게 캐시한다.
+
+    **트랙 0개 결과는 1시간만 캐시한다**(`album_tracks_empty`, 이슈 20261119-1455). 0곡은
+    "이 앨범은 원래 곡이 없다"가 아니라 "이번엔 어느 판에서도 못 찾았다"는 뜻이라 30일 TTL 로
+    남기면 고쳐진 뒤에도 그 앨범은 한 달 내내 빈 상세로 열린다(KR 판 ID 가 실제로 그랬다).
+    반대로 아예 저장하지 않으면 그런 앨범을 열 때마다 iTunes 를 다시 불러 호출 제한을 같이
+    쓰는 검색까지 막힌다. 예전에 `album_tracks` 에 저장된 0곡 행은 읽을 때 무시한다.
+    """
     service = request.app.state.music_service
     result = await _detail_with_cache(
         db,
@@ -327,6 +356,8 @@ async def get_album_tracks(
         f"{album_id}:{market}",
         lambda: service.get_album_tracks(album_id, market=market),
         AlbumWithTracks,
+        is_empty=lambda data: not data.get("tracks"),
+        empty_item_type="album_tracks_empty",
     )
     await _warm_item_cache(db, "track", result.get("tracks", []))
     return result
