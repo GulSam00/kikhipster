@@ -4,9 +4,12 @@
 - 저장된 탑스터의 커버(`/albums?ids=`)는 KR 에 없는 앨범도 채운다.
 - 캐시에 맞으면 iTunes 를 **0회** 부른다 — '없음'(tombstone)도 마찬가지.
 - 검색은 US 로 나가고, 이름은 KR lookup 으로 바꿔 돌려준다. 두 번째 검색부터 lookup 은 캐시가 받는다.
-- 앨범 상세의 트랙 0개 결과는 캐시하지 않는다 — 다음 요청에서 다시 시도한다.
+- 앨범 상세의 트랙 0개 결과는 `album_tracks_empty` 에 1시간만 캐시한다. 예전에 30일짜리
+  `album_tracks` 로 저장된 0곡 행은 무시하고 다시 시도한다.
 """
 from __future__ import annotations
+
+from datetime import datetime, timedelta
 
 from fake_itunes import KR, US, album, artist, track
 
@@ -96,36 +99,87 @@ def _seed_kr_only(fake, with_sibling: bool) -> None:
     fake.add(artist(AESPA, "aespa"), US)
     if with_sibling:
         fake.add(album(SIBLING, name, "aespa", track_count=1, artist_id=AESPA), US)
-        fake.album_songs[SIBLING] = [
+        songs = [
             track("1773694600", "Supernova", "aespa", SIBLING, artist_id=AESPA,
                   collection_name=name, track_count=1),
         ]
+        fake.album_songs[SIBLING] = songs
+        fake.search_results = {"song": songs}  # ③ US 검색이 그 밖 판 곡을 돌려준다 (A-1)
 
 
-def test_album_detail_with_zero_tracks_is_not_cached(fake_itunes):
+def _cache_rows(item_type: str) -> list:
+    from database import SessionLocal
+    from models.music_cache import MusicCache
+
+    with SessionLocal() as db:
+        return db.query(MusicCache).filter(MusicCache.item_type == item_type).all()
+
+
+def _age_cache(item_type: str, by: timedelta) -> None:
+    from database import SessionLocal
+    from models.music_cache import MusicCache
+
+    with SessionLocal() as db:
+        db.query(MusicCache).filter(MusicCache.item_type == item_type).update(
+            {MusicCache.fetched_at: datetime.utcnow() - by}
+        )
+        db.commit()
+
+
+def test_album_detail_with_zero_tracks_is_cached_for_one_hour(fake_itunes):
     fake, client = fake_itunes
     _seed_kr_only(fake, with_sibling=False)
 
     first = client.get(f"/api/music/albums/{KR_ONLY}/tracks")
     assert first.status_code == 200 and first.json()["tracks"] == []
+    # 30일짜리 album_tracks 가 아니라 짧은 타입에 들어간다.
+    assert [r.item_id for r in _cache_rows("album_tracks_empty")] == [f"{KR_ONLY}:KR"]
+    assert _cache_rows("album_tracks") == []
     fake.reset_calls()
 
-    second = client.get(f"/api/music/albums/{KR_ONLY}/tracks")
-    assert second.json()["tracks"] == []
-    assert len(fake.requests) > 0  # 0곡은 저장되지 않아 다시 iTunes 에 묻는다
-
-
-def test_album_detail_borrowed_from_sibling_is_cached_under_kr_id(fake_itunes):
-    fake, client = fake_itunes
-    _seed_kr_only(fake, with_sibling=True)
-
-    first = client.get(f"/api/music/albums/{KR_ONLY}/tracks").json()
-    assert first["album"]["id"] == KR_ONLY
-    assert [t["name"] for t in first["tracks"]] == ["Supernova"]
-    fake.reset_calls()
-
-    assert client.get(f"/api/music/albums/{KR_ONLY}/tracks").json() == first
+    # 1시간 안: iTunes 0회
+    assert client.get(f"/api/music/albums/{KR_ONLY}/tracks").json() == first.json()
     assert fake.requests == []
+
+    # 1시간이 지나면 다시 묻는다
+    _age_cache("album_tracks_empty", timedelta(hours=1, minutes=1))
+    assert client.get(f"/api/music/albums/{KR_ONLY}/tracks").json()["tracks"] == []
+    assert len(fake.requests) > 0
+
+
+def test_album_detail_retry_after_empty_stores_tracks_under_long_type(fake_itunes):
+    """0곡이 만료된 뒤 곡이 찾히면 30일짜리 album_tracks 에 들어간다."""
+    fake, client = fake_itunes
+    _seed_kr_only(fake, with_sibling=False)
+    assert client.get(f"/api/music/albums/{KR_ONLY}/tracks").json()["tracks"] == []
+
+    _age_cache("album_tracks_empty", timedelta(hours=2))
+    _seed_kr_only(fake, with_sibling=True)
+    second = client.get(f"/api/music/albums/{KR_ONLY}/tracks").json()
+    assert [t["name"] for t in second["tracks"]] == ["Supernova"]
+    assert [r.item_id for r in _cache_rows("album_tracks")] == [f"{KR_ONLY}:KR"]
+
+
+def test_legacy_zero_track_row_under_album_tracks_is_ignored(fake_itunes):
+    """이 규칙 전에 30일짜리로 저장된 0곡 행은 DB 를 지우지 않아도 다시 시도된다."""
+    from database import SessionLocal
+    from models.music_cache import MusicCache
+
+    fake, client = fake_itunes
+    _seed_kr_only(fake, with_sibling=False)
+    assert client.get(f"/api/music/albums/{KR_ONLY}/tracks").json()["tracks"] == []
+    # 실제 0곡 응답을 예전 방식(album_tracks, 방금 저장)으로 옮겨 놓는다.
+    with SessionLocal() as db:
+        db.query(MusicCache).filter(MusicCache.item_type == "album_tracks_empty").update(
+            {MusicCache.item_type: "album_tracks"}
+        )
+        db.commit()
+
+    _seed_kr_only(fake, with_sibling=True)
+    fake.reset_calls()
+    body = client.get(f"/api/music/albums/{KR_ONLY}/tracks").json()
+    assert [t["name"] for t in body["tracks"]] == ["Supernova"]
+    assert len(fake.requests) > 0
 
 
 # ── 검색은 US, 이름은 KR lookup ──────────────────────────────────────────────

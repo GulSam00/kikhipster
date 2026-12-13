@@ -283,8 +283,11 @@ def test_kr_only_album_borrows_tracks_from_sibling_in_search_results(itunes):
     assert not [c for c in itunes.calls("/lookup") if c.get("entity") == "album"]
 
 
-def test_kr_only_album_falls_back_to_artist_album_list(itunes):
-    """A-2: 검색이 그 밖 판을 못 보여 주면 아티스트 앨범 목록(country 없음)에서 찾는다 — 정확히 +2회."""
+def test_kr_only_album_without_sibling_in_search_makes_no_extra_calls(itunes):
+    """A-1 이 못 찾으면 그대로 0곡 — 아티스트 앨범 목록 폴백(구 A-2)은 2026-12-13 에 뺐다.
+
+    목록에 그 밖 판이 있어도 부르지 않는다. 0곡 결과는 라우터가 1시간만 캐시한다.
+    """
     _kr_only_armageddon(itunes)
     itunes.add(artist(AESPA, "aespa"), US)
     itunes.search_results = {"song": []}
@@ -292,15 +295,9 @@ def test_kr_only_album_falls_back_to_artist_album_list(itunes):
     result = run(itunes.service().get_album_tracks(ARMAGEDDON_KR, market="KR"))
 
     assert result["album"]["id"] == ARMAGEDDON_KR
-    assert [t["name"] for t in result["tracks"]] == ["Supernova", "Armageddon", "Set The Tone"]
-
-    lookups = itunes.calls("/lookup")
-    assert len(lookups) == 5 and len(itunes.calls("/search")) == 1  # A-1 경로(4회)보다 정확히 2회 많다
-    artist_list, songs = lookups[2], lookups[3]
-    assert artist_list == {"path": "/lookup", "id": AESPA, "entity": "album", "limit": "200"}
-    # 곡 lookup 에는 country 를 얹지 않는다(CLAUDE.md 함정 — 얹으면 트랙 0개).
-    assert songs == {"path": "/lookup", "id": ARMAGEDDON, "entity": "song", "limit": "200"}
-    assert lookups[4]["country"] == "KR"  # 이름 한국어화는 한 번 시도한다
+    assert result["tracks"] == []
+    assert [c["path"] for c in itunes.calls()] == ["/lookup", "/lookup", "/search", "/lookup"]
+    assert not [c for c in itunes.calls("/lookup") if c.get("entity") == "album"]
 
 
 def test_sibling_with_closest_track_count_wins(itunes):
@@ -333,8 +330,8 @@ def test_sibling_with_track_count_diff_over_two_is_rejected(itunes):
     result = run(itunes.service().get_album_tracks("1830000001", market="KR"))
 
     assert result["tracks"] == []
-    # 아티스트 목록에서도 같은 이유로 거절 → 곡 lookup 은 나가지 않는다.
-    assert [c.get("entity") for c in itunes.calls("/lookup")] == ["song", "song", "album", None]
+    # 그 밖 판 곡 lookup 은 나가지 않는다(① ② 와 이름 KR lookup 뿐).
+    assert [c.get("entity") for c in itunes.calls("/lookup")] == ["song", "song", None]
 
 
 def test_collaboration_with_different_artist_id_is_not_matched(itunes):

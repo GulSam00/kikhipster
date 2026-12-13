@@ -461,14 +461,15 @@ class ITunesMusicService:
         - ③-a 검색 결과에 `collectionId` 일치 곡이 없으면, **같은 artistId + 정규화한 앨범
           이름 + trackCount 차이 ≤2** 인 판의 곡을 받는다(`pick_sibling_edition`). 기존 검색
           호출을 그대로 쓰므로 추가 호출 0회. 표본 28건 중 23건이 여기서 찾혔다.
-        - ③-b 그래도 0곡이면 아티스트 앨범 목록(`lookup entity=album`, country 없음)에서 같은
-          규칙으로 그 밖 판 ID 를 찾아 `entity=song` 으로 트랙을 받는다(추가 호출 2회,
-          `_sibling_tracks_from_artist`). ③-a 와 합쳐 표본 26/28.
+        - (2026-12-13 제거) 아티스트 앨범 목록으로 한 번 더 찾는 ③-b 가 있었다(추가 호출 2회,
+          표본 +3건). 남은 0곡 앨범마다 열 때마다 iTunes 를 2번 더 부르는 비용이 호출 제한
+          (~20회/분)을 검색과 같이 쓰는 데 비해 이득이 작아 뺐다. 대신 0곡 결과를 1시간 캐시한다.
         - 응답의 `album`(ID·이름·커버)은 **요청받은 KR 판 그대로**다 — 링크·저장된 ID 와
           어긋나지 않게. 곡 이름은 `_localize_names` 가 KR lookup 을 한 번 시도하지만 그 밖 판
           곡은 대부분 KR 에 없어(실측 23건 중 2건만 응답) 영문으로 남는다.
         - 끝내 못 찾으면(합작처럼 artistId 가 판마다 다르거나, 그 밖 판이 아예 없으면) 지금처럼
-          트랙 0개 + 경고 로그. 라우터는 0곡 결과를 캐시하지 않는다(`routers/music.py`).
+          트랙 0개 + 경고 로그. 라우터는 0곡 결과를 `album_tracks_empty` 로 1시간만
+          캐시한다(`routers/music.py`).
         """
         # ① country 없이 (= US 스토어). US 앨범은 여기서 트랙까지 다 온다.
         results = (
@@ -502,14 +503,11 @@ class ITunesMusicService:
         if not raw_tracks:
             raw_tracks = await self._search_album_tracks(collection, market)
 
-        # ③-b 검색으로도 못 찾으면 아티스트 앨범 목록에서 그 밖 판을 찾는다.
         if not raw_tracks:
-            raw_tracks = await self._sibling_tracks_from_artist(collection)
-            if not raw_tracks:
-                logger.warning(
-                    "앨범 %s 수록곡을 어느 판에서도 찾지 못했다 — 트랙 0개로 응답한다",
-                    album["id"],
-                )
+            logger.warning(
+                "앨범 %s 수록곡을 어느 판에서도 찾지 못했다 — 트랙 0개로 응답한다",
+                album["id"],
+            )
 
         tracks = []
         for t in raw_tracks:
@@ -533,7 +531,7 @@ class ITunesMusicService:
         이 경로는 `entity=song` 을 써야 트랙이 오는데, 거기에 `country=KR` 을 얹으면
         트랙이 0개로 잘린다(위 표). 그래서 이름은 따로 물어본다 — `entity` 없는 lookup
         하나로 collection 과 track 을 같이 받으므로 **요청은 1회 늘 뿐**이고, 결과는
-        `album_tracks` 캐시에 30일 남는다.
+        `album_tracks` 캐시에 30일 남는다(0곡 결과는 `album_tracks_empty` 에 1시간).
 
         **바꾸는 것은 `title`/`name`/아티스트명뿐이다.** `preview_url`·`track_number`·
         `duration_ms` 는 ①~③ 단계에서 이미 확인된 값이라 그대로 둔다 — KR 응답에 없거나
@@ -630,44 +628,6 @@ class ITunesMusicService:
         sibling_id = str(sibling["collectionId"])
         logger.info("앨범 %s 수록곡을 같은 앨범의 다른 판 %s 에서 빌려 온다 (검색)", album_id, sibling_id)
         return [r for r in songs if str(r.get("collectionId", "")) == sibling_id]
-
-    async def _sibling_tracks_from_artist(self, collection: dict) -> list[dict]:
-        """아티스트 앨범 목록에서 같은 앨범의 그 밖 판을 찾아 그 판의 곡을 받는다 (추가 호출 2회).
-
-        `_search_album_tracks` 의 검색이 그 밖 판을 못 보여 줄 때의 폴백이다(실측: TWICE
-        `Breakthrough` 는 US 검색이 동명 다른 곡만 줬고, aespa `Dirty Work (Remixes)` 는 검색 0건).
-
-        - 목록 호출은 **country 를 넘기지 않는다** — KR 목록은 그 KR 판 자신만 담고 있다.
-        - 곡 호출은 `entity=song` 이라 역시 country 없이(CLAUDE.md 함정: 얹으면 트랙 0개).
-        - artistId 가 없는 레코드(Various Artists 등)는 호출하지 않고 빈 목록.
-        """
-        artist_id = _record_artist_id(collection)
-        if not artist_id:
-            return []
-
-        data = await self._request(
-            "/lookup",
-            params={"id": artist_id, "entity": "album", "limit": self.SEARCH_MAX_LIMIT},
-        )
-        albums = [r for r in data.get("results", []) if r.get("wrapperType") == "collection"]
-        sibling = pick_sibling_edition(collection, albums)
-        if sibling is None:
-            return []
-
-        sibling_id = str(sibling["collectionId"])
-        data = await self._request(
-            "/lookup",
-            params={"id": sibling_id, "entity": "song", "limit": 200},
-        )
-        tracks = [
-            r for r in data.get("results", [])
-            if r.get("wrapperType") == "track" and str(r.get("collectionId", "")) == sibling_id
-        ]
-        logger.info(
-            "앨범 %s 수록곡을 같은 앨범의 다른 판 %s 에서 빌려 온다 (아티스트 목록, %d곡)",
-            collection.get("collectionId"), sibling_id, len(tracks),
-        )
-        return tracks
 
     async def get_artist_top_tracks(
         self, artist_id: str, market: str = "KR"

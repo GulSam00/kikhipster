@@ -31,6 +31,7 @@ class MusicCache(Base):
     #   track               | trackId                                  | TrackSearchItem
     #   artist_detail       | artistId                                 | ArtistDetail
     #   album_tracks        | "{albumId}:{market}"                     | AlbumWithTracks
+    #   album_tracks_empty  | "{albumId}:{market}"                     | AlbumWithTracks (tracks=[], TTL 1시간)
     #   artist_albums       | "{artistId}:{market}:{limit}:{singles}"   | {"items": [AlbumSummary]}
     #   artist_top_tracks   | "{artistId}:{market}"                    | {"items": [TrackSearchItem]}
     #
