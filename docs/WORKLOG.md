@@ -2516,6 +2516,12 @@ Spotify 연동 백엔드, 프론트 기획(`_workspace/planning.md`), QA 리뷰(
 | 2026-10-26 | chore(issues): bootstrap issue tracking | .claude, CLAUDE.md, docs | 커밋 `f313d4d` |
 | 2026-10-27 | chore(issues): 기존 세션에서 나온 할 일 9건 기록 | docs | 커밋 `aa5b936` |
 | 2026-11-01 | Merge pull request #8 from GulSam00/docs/claude-md-issue-workflow | - | 커밋 `ce547e2` |
+| 2026-11-12 | chore(issues): 열린 이슈 목록을 설명란이 있는 마크다운 표로 출력 | .claude, docs | 커밋 `9d88c6e` |
+| 2026-11-13 | chore(issues): 다국어 지원(영·일·중) 이슈 — iTunes 검색·이름 현지화·스토어별 ID 실측 기록 | docs | 커밋 `d5fee8e` |
+| 2026-11-13 | chore(issues): 다국어 범위 확정(ko/en/ja, UI+이름) 및 하위 이슈 3건 분할 | CLAUDE.md, backend, docs | 커밋 `1ac66a9` |
+| 2026-11-13 | chore(issues): UI 다국어 — 언어 선택 방식 쿠키로 결정 | docs | 커밋 `05a40d2` |
+| 2026-11-13 | feat(i18n): next-intl 도입 — 쿠키 기반 locale 해석, 언어 전환 UI, 음악 API locale 전달 | docs, frontend | 커밋 `255d0b7` |
+| 2026-11-13 | feat(i18n): UI 문자열을 ko/en/ja 메시지로 이전 | docs, frontend | 커밋 `bbe57cf` |
 | 2026-11-12 | test(music): iTunes 대역 픽스처 + /api/music/* 라우터·스토어프론트 테스트 | backend, docs | 커밋 `b21dd33` |
 | 2026-11-12 | fix(music): 앨범 상세 ③단계 검색도 KR→US 스토어프론트로 보낸다 | backend, docs | 커밋 `8619da7` |
 | 2026-11-19 | docs(music): 앨범 상세 lookup ①② 재실측 — KR판/그 밖 판 collectionId 차이로 정정 | backend, docs | 커밋 `c23632c` |
