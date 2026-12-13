@@ -1,7 +1,7 @@
 ---
 id: 20261027-0008-music-router-tests-with-itunes-mock
 title: `/api/music/*` 라우터 테스트 (iTunes 목, KR→폴백 로직)
-status: doing
+status: done
 priority: medium
 created: 2026-10-27
 external:
@@ -27,3 +27,4 @@ TASKS.md T3 '테스트 공백'. 백엔드 테스트는 auth·topster·tournament
 - 2026-10-27: TASKS.md T3 에서 옮겨 적음
 - 2026-11-12: 착수
 - 2026-11-12: 테스트 21개 작성(test_music_storefront 13·test_music_router 8), 변이 9종 전부 검출. 실 PostgreSQL 미실행(컨테이너에 Docker 데몬 없음) — 전체 pytest 통과 확인 후 done
+- 2026-12-13: PR CI(Postgres 16, Python 3.9.25)에서 전체 pytest 117 passed — 실 PostgreSQL 검증 완료, done

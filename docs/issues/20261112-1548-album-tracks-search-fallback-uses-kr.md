@@ -1,7 +1,7 @@
 ---
 id: 20261112-1548-album-tracks-search-fallback-uses-kr
 title: 앨범 상세 ③단계(검색으로 수록곡 채우기)가 `country=KR` 로 나가 0건일 가능성
-status: doing
+status: done
 priority: high
 created: 2026-11-12
 external:
@@ -36,3 +36,4 @@ KR 검색에 0건을 주며, 그 조건에서 ③단계 요청은 `country=KR` �
 - 2026-11-12: 회귀 테스트 `test_album_tracks_search_fallback_goes_to_us_storefront` 추가 — 수정 전 코드에서 실패(요청 country=KR, 트랙 0개), 수정 후 통과. 대역(`fake_itunes.py`)은 KR 검색 0건으로 이미 실측과 일치해 고치지 않음
 - 2026-11-12: 캐시 판단 — 정리 필요. `album_tracks` 는 `_detail_with_cache` 가 빈 `tracks` 결과도 그대로 30일(DETAIL_TTL_DAYS) 저장하므로, ③을 탔던 앨범은 수정 후에도 최대 30일간 트랙 0개로 보인다. 대상은 `item_type='album_tracks' AND item_id LIKE '%:KR' AND jsonb_array_length(payload->'tracks') = 0` 인 행만(트랙 있는 행은 영향 없음). DB 행 삭제는 되돌리기 어려운 동작이라 이번에 실행하지 않음 — 사용자가 개발 DB 에서 직접 실행할 것
 - 2026-11-12: 검증 범위 — 실 PostgreSQL 미실행(컨테이너에 Docker 없음). `--noconftest` + 메모리 캐시 플러그인으로 test_music_storefront/router/helpers 43건 통과. 스토어프론트 테스트는 DB 를 쓰지 않지만 conftest(alembic upgrade) 경유 실행은 못 함. 그래서 status 는 doing 으로 둔다
+- 2026-12-13: PR CI(Postgres 16)에서 전체 pytest 117 passed → done. 위의 '0곡 album_tracks 행 수동 삭제'는 더 필요 없다 — 이슈 1455 의 후속 변경으로 라우터가 `album_tracks` 의 0곡 행을 읽을 때 무시한다
