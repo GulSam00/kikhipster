@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button';
 
 import { clearMeCache } from '@/lib/hooks/use-me';
 
+import { AUTH_CHANGE_EVENT } from '@/lib/api/token-refresh';
 import { cn } from '@/lib/utils';
 
 /**
@@ -31,9 +32,6 @@ const navLinks: { href: string; key: NavKey; icon: LucideIcon }[] = [
   { href: '/topsters', key: 'topsters', icon: LayoutGrid },
   { href: '/tournament', key: 'tournament', icon: Trophy },
 ];
-
-/** 로그아웃처럼 같은 탭에서 토큰을 지울 때 쓴다 — `storage` 이벤트는 **다른 탭**에서만 온다. */
-const AUTH_CHANGE_EVENT = 'kikhipster:auth-change';
 
 function subscribeToken(onChange: () => void) {
   window.addEventListener('storage', onChange);
