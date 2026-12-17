@@ -1,7 +1,7 @@
 ---
 id: 20261123-1433-sibling-edition-tracks-other-storefront
 title: KR 판 앨범의 아티스트 목록 폴백(A-2)이 찾은 그 밖 판도 country 없는 lookup 에선 트랙 0 — JP 등 다른 스토어에서만 곡이 옴
-status: later
+status: done
 priority: medium
 summary: A-2 가 매칭한 판 ID 가 US 에서 collection 만 주는 경우(Breakthrough 는 JP 에서만 곡, Dirty Work 는 어디서도) — 실측 표본에서 A-2 단독 성공 0건
 created: 2026-11-23
@@ -30,9 +30,10 @@ CLAUDE.md 의 "entity=song 에 country 를 넘기지 않는다" 함정은 KR 기
 
 ## 완료 조건
 
-- [ ] A-2 매칭 판이 country 없음에서 트랙 0 일 때 JP 등 다른 스토어프론트로 한 번 더 묻는 것이 효과가 있는지 표본으로 실측(호출 수·403 포함)
-- [ ] 효과가 없으면 A-2 를 걷어낼지(호출만 늘리는지), 아티스트 목록을 캐시할지 결정
+- [x] ~~A-2 매칭 판이 country 없음에서 트랙 0 일 때 JP 등 다른 스토어프론트로 한 번 더 묻는 것이 효과가 있는지 표본으로 실측(호출 수·403 포함)~~ — 해당 없음: A-2 자체를 제거했다(2026-12-13, 이슈 1455)
+- [x] 효과가 없으면 A-2 를 걷어낼지(호출만 늘리는지), 아티스트 목록을 캐시할지 결정
 
 ## 로그
 
 - 2026-11-23: 이슈 20261119-1455 구현 후 실제 iTunes 확인 중 발견, later 로 기록
+- 2026-12-17: 종료(사용자). 전제 소멸 — 이슈 1455 에서 A-2(아티스트 목록 폴백)를 제거하고 0곡 결과는 `album_tracks_empty` 에 1시간 캐시하기로 했다. KR 판을 JP 등 다른 스토어에서 채우는 건 실측상 KR 판 ID 가 KR 밖에서 0건이라(2026-12-17, 이슈 i18n-localized-music-names) 기대할 게 없다
