@@ -4,8 +4,12 @@ export interface ArtistSummary {
   image_url: string | null;
   genres: string[];
   popularity: number;
-  /** 한국어 이름. 아티스트 상세를 연 적 있는 아티스트만 채워진다(없으면 영어 이름만 보인다). */
-  name_ko: string | null;
+  /**
+   * 요청 locale 의 현지 이름(ko `아이유`, ja `ビートルズ`). 그 locale 로 아티스트 상세를 연 적 있는
+   * 아티스트만 채워진다. 없으면 null — `name`(iTunes 원어 이름)만 보인다. en 은 항상 null.
+   * 백엔드 `schemas/music.py` 의 `ArtistSummary.name_local: str | None`.
+   */
+  name_local: string | null;
 }
 
 // 백엔드 스키마(ArtistDetail(ArtistSummary): pass)와 동일 — 앨범 목록은

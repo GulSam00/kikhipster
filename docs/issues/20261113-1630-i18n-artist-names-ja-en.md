@@ -41,10 +41,10 @@ external:
 
 ## 완료 조건
 
-- [ ] Wikidata `ja` 라벨 적중률 실측(K-POP·J-POP·서양 아티스트 섞은 표본)과 결과 기록
-- [ ] `artist_names` 를 언어별로 저장하도록 모델·마이그레이션(alembic) 변경 — 관계에 `cascade="all, delete-orphan", passive_deletes=True`(CLAUDE.md)
-- [ ] 아티스트 상세·검색 카드가 locale 에 맞는 이름(없으면 원어)을 보인다. 레이아웃 규칙은 기존 한국어(현지 이름 제목 + 원어 부제)와 같게
-- [ ] 백엔드 테스트(`test_artist_names.py` 확장, 외부 호출은 MockTransport)
+- [x] Wikidata `ja` 라벨 적중률 실측(K-POP·J-POP·서양 아티스트 섞은 표본)과 결과 기록
+- [x] `artist_names` 를 언어별로 저장하도록 모델·마이그레이션(alembic) 변경 — 관계에 `cascade="all, delete-orphan", passive_deletes=True`(CLAUDE.md)
+- [x] 아티스트 상세·검색 카드가 locale 에 맞는 이름(없으면 원어)을 보인다. 레이아웃 규칙은 기존 한국어(현지 이름 제목 + 원어 부제)와 같게
+- [x] 백엔드 테스트(`test_artist_names.py` 확장, 외부 호출은 MockTransport)
 
 ## 로그
 
@@ -92,3 +92,13 @@ external:
     downgrade 는 `ko` 가 아닌 행을 지우고 되돌린다(옛 스키마에 둘 자리가 없다). 관계가 없는 독립 표라 cascade 대상 아님(FK 없음).
   - **`artist_detail` 캐시와의 관계**: `music_cache` payload 에는 현지 이름이 들어가지 않고(서비스 결과만 저장) 응답 직전에 `artist_names` 에서 붙인다 → 키(`artistId`)에 locale 이 필요 없다. 아티스트 레코드 이름은 스토어와 무관하다(실측).
   - iTunes 이름과 같은 후보는 이름 없음 → 다음 경로로 넘어간다(제목·부제 중복 방지).
+- 2026-12-17: (정정) 커밋 484c6fc 메시지의 "JP 앨범 lookup 128명" 은 **109명**(골라 낸 28 + j-pop·k-pop 각 50, 중복 제외)이다.
+- 2026-12-17: 프론트 `name_ko` → `name_local`(`types/music.ts`, `ArtistCard`, `app/artists/[id]/page.tsx`). 레이아웃은 그대로(현지 이름 제목 + 원어 부제, 없으면 원어 + 장르).
+  Pydantic `ArtistSummary.name_local: str | None = None`(항상 직렬화됨) ↔ TS `name_local: string | null` 대조 완료.
+- 2026-12-17: 검증(이 컨테이너, Docker 없음).
+  - 백엔드 `test_artist_names.py` 30개: 비DB 23개(순수 함수·해석 순서·en 무조회·실패 전파)는 `--noconftest` 로 통과. 라우트 7개는 메모리 대역(`get_stored`/`save`/캐시를 dict 로 바꾼 임시 플러그인, 커밋 안 함)으로 통과 —
+    **실제 SQL(복합 PK `db.get(ArtistName, (id, locale))`, locale 필터)은 PR CI 의 실 PostgreSQL 에서만 검증된다.** 새 테스트는 수정 전 코드에서 import 단계(`clean_ja_label` 없음)로 실패함을 확인.
+  - 회귀: `test_music_router`·`test_music_storefront`·`test_music_helpers` 메모리 캐시 대역으로 88 passed / 4 failed — 4건은 수정 전 코드에서도 같은 4건(대역이 DB 를 흉내 못 내는 테스트)이다.
+  - 마이그레이션: `alembic heads` = `c5a7e2d9f314` 단일, `--sql` 오프라인으로 upgrade/downgrade SQL 확인(ADD COLUMN locale DEFAULT 'ko' → DROP DEFAULT → RENAME name_ko→name → PK 교체 / 역순). **실 DB upgrade·downgrade 는 미실행.**
+  - 프론트: `tsc --noEmit` OK, `eslint .` 0 error(기존 경고 1), `pnpm test` 54 passed, `pnpm build` 성공.
+  - status 는 doing 유지 — 실 PostgreSQL(CI) 통과 확인 후 done.

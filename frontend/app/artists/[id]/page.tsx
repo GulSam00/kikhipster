@@ -62,7 +62,7 @@ export default async function ArtistPage({ params }: { params: Promise<{ id: str
           {artist.image_url ? (
             <Image
               src={artist.image_url}
-              alt={artist.name_ko ?? artist.name}
+              alt={artist.name_local ?? artist.name}
               fill
               className="object-cover"
             />
@@ -74,8 +74,10 @@ export default async function ArtistPage({ params }: { params: Promise<{ id: str
         </div>
         <div className="min-w-0">
           <p className="text-muted-foreground mb-1 text-xs">{t('artist')}</p>
-          <h1 className="font-heading mb-2 text-3xl font-bold">{artist.name_ko ?? artist.name}</h1>
-          {artist.name_ko && <p className="text-muted-foreground mb-2 text-sm">{artist.name}</p>}
+          <h1 className="font-heading mb-2 text-3xl font-bold">
+            {artist.name_local ?? artist.name}
+          </h1>
+          {artist.name_local && <p className="text-muted-foreground mb-2 text-sm">{artist.name}</p>}
           <div className="text-muted-foreground mb-3 flex flex-wrap items-center gap-2 text-sm">
             {artist.genres.slice(0, 3).map((g) => (
               <Badge key={g} variant="secondary">
@@ -86,7 +88,7 @@ export default async function ArtistPage({ params }: { params: Promise<{ id: str
           <LikeButton
             targetType="artist"
             targetId={artist.id}
-            name={artist.name_ko ?? artist.name}
+            name={artist.name_local ?? artist.name}
           />
         </div>
       </div>
