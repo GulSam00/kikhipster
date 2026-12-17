@@ -6,6 +6,7 @@
 - 검색은 US 로 나가고, 이름은 KR lookup 으로 바꿔 돌려준다. 두 번째 검색부터 lookup 은 캐시가 받는다.
 - 앨범 상세의 트랙 0개 결과는 `album_tracks_empty` 에 1시간만 캐시한다. 예전에 30일짜리
   `album_tracks` 로 저장된 0곡 행은 무시하고 다시 시도한다.
+- 앨범 상세는 `track` 배치 캐시에 적지 않는다 — 모양(`TrackItem`)이 달라 올바른 캐시를 덮는다.
 """
 from __future__ import annotations
 
@@ -85,6 +86,28 @@ def test_album_detail_cache_hit_makes_zero_itunes_calls(fake_itunes):
 
     second = client.get(f"/api/music/albums/{IU_ALBUM}/tracks")
     assert second.json() == first.json()
+    assert fake.requests == []
+
+
+def test_album_detail_does_not_clobber_track_batch_cache(fake_itunes):
+    """앨범 상세는 `track` 배치 캐시에 적지 않는다(이슈 20261112-1548).
+
+    상세의 트랙은 `TrackItem`(`album` 없음)이라 배치 조회의 `TrackSearchItem` 검증을 못 넘는다.
+    예전엔 그걸 upsert 로 덮어 써서, 배치 조회로 채워 둔 올바른 캐시가 미스가 됐다.
+    """
+    fake, client = fake_itunes
+    _seed(fake)
+    fake.album_songs[IU_ALBUM] = [track(SPRING_DAY, "Spring Day", "BTS", IU_ALBUM)]
+
+    first = client.get("/api/music/tracks", params={"ids": SPRING_DAY}).json()
+    assert first[0]["album"]["id"] == IU_ALBUM
+
+    detail = client.get(f"/api/music/albums/{IU_ALBUM}/tracks")
+    assert detail.status_code == 200 and detail.json()["tracks"][0]["id"] == SPRING_DAY
+    fake.reset_calls()
+
+    # 앨범 상세 → 배치 조회: iTunes 0회, 응답도 그대로.
+    assert client.get("/api/music/tracks", params={"ids": SPRING_DAY}).json() == first
     assert fake.requests == []
 
 

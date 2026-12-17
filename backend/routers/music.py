@@ -162,6 +162,10 @@ async def _warm_item_cache(db: Session, item_type: str, items: list[dict]) -> No
     그대로 재사용할 수 있다. 탑스터·월드컵을 만드는 흐름이 늘 "검색 → 고르기 → 저장 →
     목록에서 커버 배치 조회"라서, 여기서 적어 두면 저장 직후의 배치 조회가 캐시에 맞는다.
 
+    **넘기는 항목은 배치 조회의 검증 모델과 같은 모양이어야 한다** — `album` 이면 `AlbumSummary`,
+    `track` 이면 `TrackSearchItem`. 모양이 다르면 데우기 효과가 없을 뿐 아니라 이미 있던 올바른
+    캐시를 덮어 미스로 만든다(앨범 상세의 `TrackItem` 이 그랬다, 이슈 20261112-1548).
+
     `requested` 를 비워 넘기는 게 중요하다 — 넘기면 검색에 안 걸린 ID를 tombstone 으로
     남기는데, 여기서는 "요청한 ID" 자체가 없다.
     """
@@ -348,6 +352,12 @@ async def get_album_tracks(
     남기면 고쳐진 뒤에도 그 앨범은 한 달 내내 빈 상세로 열린다(KR 판 ID 가 실제로 그랬다).
     반대로 아예 저장하지 않으면 그런 앨범을 열 때마다 iTunes 를 다시 불러 호출 제한을 같이
     쓰는 검색까지 막힌다. 예전에 `album_tracks` 에 저장된 0곡 행은 읽을 때 무시한다.
+
+    **트랙을 `track` 배치 캐시에 적지 않는다**(이슈 20261112-1548). 여기 트랙은 `TrackItem`
+    (`album` 없음)이라 배치 조회의 `TrackSearchItem` 검증을 못 넘는다 — 적어 봐야 데우기 효과가
+    없고, 오히려 배치 조회가 채워 둔 올바른 캐시를 upsert 로 덮어 미스로 만든다. 상세의 `album`
+    으로 재조립하지도 않는다: KR 판 앨범은 트랙을 그 밖 판에서 빌려 오므로(이슈 1455) 곡의 실제
+    `collectionId` 가 상세 `album.id` 와 다르다. 맞춰 적으면 곡이 엉뚱한 앨범을 가리키게 된다.
     """
     service = request.app.state.music_service
     result = await _detail_with_cache(
@@ -359,7 +369,6 @@ async def get_album_tracks(
         is_empty=lambda data: not data.get("tracks"),
         empty_item_type="album_tracks_empty",
     )
-    await _warm_item_cache(db, "track", result.get("tracks", []))
     return result
 
 
