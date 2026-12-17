@@ -20,6 +20,20 @@ external:
 **검색 스토어는 바꾸지 않는다.** 일본어 검색어(`宇多田ヒカル`)는 US 에서도 10건이 찾힌다. 검색 스토어를 넓히면
 스토어 전용 ID 문제(CLAUDE.md, TW 사례)를 끌고 들어오므로 이 이슈 범위 밖이다.
 
+## 착수 전 보강 (2026-12-17, 메인 세션)
+
+- **locale 은 이미 들어온다.** PR 10(`i18n-ui-strings-next-intl`) 이후 프론트 `frontend/lib/api/client.ts` 가
+  `/api/music/*` 요청마다 `?locale=ko|en|ja` 를 붙인다. 백엔드는 아직 이 값을 읽지 않는다. 알 수 없는 값·없음은 `ko` 로 본다
+  (프론트 `lib/domain/locale.ts` 의 `DEFAULT_LOCALE` 과 같게).
+- **기존 `market` 파라미터(기본 `KR`)와 헷갈리지 말 것.** `market` 은 `_detail_with_cache` 키(`{id}:{market}`)와 서비스의
+  ② 단계 스토어에 쓰인다. 이름 스토어는 locale 로 정하고, `market` 의 의미를 바꿀지 둘을 합칠지는 코드를 보고 결정해 로그에 남긴다.
+- **12-13 이후 바뀐 것** (이슈 1455): 앨범 상세 0곡 결과는 `album_tracks_empty`(TTL 1시간)에 따로 저장된다 —
+  이 타입의 키에도 locale 을 넣어야 한다. 아티스트 목록 폴백(A-2)은 제거됐다.
+- **이슈 1548 이 먼저 들어간 브랜치 위에서 시작한다** — 앨범 상세는 더 이상 `track` 배치 캐시를 데우지 않는다.
+- 배치 캐시(`album`·`track` 의 `get_cached`/`put_cached`)도 이름이 들어 있으므로 locale 이 키에 필요하다. 키 형식을
+  어떻게 바꾸든 **tombstone(NULL payload)** 의 의미가 locale 별로 달라지는지(KR 에 없지만 JP 에 있는 ID) 확인한다.
+- 이 컨테이너엔 Docker 가 없다 — 실 PostgreSQL 테스트는 PR CI 에서만 돈다.
+
 ## 완료 조건
 
 - [ ] locale → lookup 스토어 매핑(ko=KR, ja=JP, en=US)을 한 곳에 정의. `LOOKUP_COUNTRY` 고정값 제거
@@ -34,3 +48,4 @@ external:
 ## 로그
 
 - 2026-11-13: 상위 이슈에서 분할
+- 2026-12-17: 착수 전 보강(locale 유입 경로, market 과의 관계, album_tracks_empty, 1548 위에서 시작)
