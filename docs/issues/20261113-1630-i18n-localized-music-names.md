@@ -1,7 +1,7 @@
 ---
 id: 20261113-1630-i18n-localized-music-names
 title: 앨범·곡 이름을 사용자 언어로 (ko→KR, ja→JP, en→US lookup)
-status: doing
+status: done
 priority: medium
 summary: 이름을 받아 오는 lookup 스토어를 locale 별로 바꾸고(ja=JP, en=US), 캐시 키에 locale 을 넣는다. 검색 스토어는 US 그대로
 created: 2026-11-13
@@ -81,3 +81,4 @@ external:
 - 2026-12-17: 테스트(DB 없는 환경). `tests/test_music_storefront.py`·`test_music_helpers.py` 72 passed(locale 테스트 20건 추가 — 수정 전 코드에서 20건 전부 실패 확인, 대부분 `locale` 인자 부재).
   `tests/test_music_router.py` 를 메모리 캐시 대역으로 돌려 20건 중 16 passed — 실패 4건은 `SessionLocal`·`artist_names` 가 실제 DB 를 쓰는 테스트로 수정 전 코드에서도 같은 이유로 실패한다.
   새 라우터 테스트 7건 중 4건(locale 별 캐시·검색·상세·아티스트 앨범 ja)은 수정 전 코드에서 실패 확인. 실 PostgreSQL 테스트는 PR CI 에서만 돈다 — 그 확인 전이라 status 는 doing 으로 둔다.
+- 2026-12-17: PR CI(Postgres 16, Python 3.9)에서 전체 pytest 145 passed — scoped_key 의 IN 조회·upsert, album_tracks 키 테스트 포함 실 DB 검증 완료, done
