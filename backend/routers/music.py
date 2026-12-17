@@ -273,15 +273,18 @@ async def search_artists(
     q: str = Query(..., min_length=1, description="검색어"),
     market: str = Query("KR", description="마켓 코드 (예: KR, JP, US)"),
     limit: int = Query(20, ge=1, le=50, description="최대 결과 수"),
+    locale: str = Depends(_request_locale),
     db: Session = Depends(get_db),
 ):
     service = request.app.state.music_service
     result = await service.search_artists(q, market=market, limit=limit)
-    # 한국어 이름은 **저장된 것만** 붙인다. 검색 한 번에 외부 호출을 N번 하지 않는다 —
-    # 찾아서 저장하는 건 아티스트 상세를 열 때다(`get_artist_detail`).
+    # 현지 이름은 **저장된 것만** 붙인다. 검색 한 번에 외부 호출을 N번 하지 않는다 —
+    # 찾아서 저장하는 건 아티스트 상세를 그 locale 로 열 때다(`get_artist_detail`).
     items = result.get("items", [])
-    stored = await run_in_threadpool(artist_names.get_stored, db, [str(i["id"]) for i in items])
-    return {**result, "items": [{**i, "name_ko": stored.get(str(i["id"]))} for i in items]}
+    stored = await run_in_threadpool(
+        artist_names.get_stored, db, [str(i["id"]) for i in items], locale
+    )
+    return {**result, "items": [{**i, "name_local": stored.get(str(i["id"]))} for i in items]}
 
 
 @router.get("/search/albums", response_model=SearchAlbumsResponse)
@@ -321,13 +324,21 @@ async def search_albums(
 
 
 @router.get("/artists/{artist_id}", response_model=ArtistDetail)
-async def get_artist_detail(request: Request, artist_id: str, db: Session = Depends(get_db)):
+async def get_artist_detail(
+    request: Request,
+    artist_id: str,
+    locale: str = Depends(_request_locale),
+    db: Session = Depends(get_db),
+):
     """아티스트 상세. 이름·장르는 사실상 불변이라 길게 캐시한다.
 
-    **한국어 이름은 여기서 찾아 저장한다.** 저장된 게 있으면 그대로 쓰고, 없으면 외부(Wikidata →
-    KR 앨범 표기)에서 찾아 `artist_names` 에 적는다. 찾기에 실패해도(외부 장애) 상세 화면은
-    영어 이름으로 정상 응답하고 아무것도 저장하지 않는다 — 다음에 열 때 다시 시도한다.
-    `music_cache` 의 payload 에는 한국어 이름을 섞지 않는다(캐시 30일 vs 이름 영구).
+    **현지 이름(`name_local`)은 여기서 찾아 저장한다.** 그 locale 로 저장된 게 있으면 그대로 쓰고, 없으면
+    외부(ko: Wikidata → KR 앨범 표기, ja: JP 앨범 표기 → Wikidata)에서 찾아 `artist_names` 에 적는다.
+    en 은 찾지 않는다(iTunes 이름이 원어/영문). 찾기에 실패해도(외부 장애) 상세 화면은 원어 이름으로
+    정상 응답하고 아무것도 저장하지 않는다 — 다음에 열 때 다시 시도한다.
+
+    `music_cache` 의 `artist_detail` payload(키 `artistId`)에는 현지 이름을 섞지 않는다 — 그래서 그 키에는
+    locale 이 필요 없다. iTunes 아티스트 레코드는 어느 스토어에서도 이름이 같다(캐시 30일 vs 이름 영구).
     """
     service = request.app.state.music_service
     data = await _detail_with_cache(
@@ -337,23 +348,28 @@ async def get_artist_detail(request: Request, artist_id: str, db: Session = Depe
         lambda: service.get_artist_detail(artist_id),
         ArtistDetail,
     )
-    return {**data, "name_ko": await _korean_name(request, db, artist_id)}
+    name_local = await _local_name(request, db, artist_id, locale, data.get("name", ""))
+    return {**data, "name_local": name_local}
 
 
-async def _korean_name(request: Request, db: Session, artist_id: str) -> str | None:
-    stored = await run_in_threadpool(artist_names.get_stored, db, [artist_id])
+async def _local_name(
+    request: Request, db: Session, artist_id: str, locale: str, original_name: str
+) -> str | None:
+    if locale not in artist_names.LOCAL_NAME_LOCALES:
+        return None
+    stored = await run_in_threadpool(artist_names.get_stored, db, [artist_id], locale)
     if artist_id in stored:
         return stored[artist_id]
     service = request.app.state.music_service
     try:
-        name_ko, source = await artist_names.resolve_ko_name(
-            service._client, artist_id, service.get_artist_album_artist_names
+        name, source = await artist_names.resolve_local_name(
+            service._client, artist_id, locale, original_name, service.get_artist_album_artist_names
         )
     except Exception:
-        logger.warning("아티스트 한국어 이름 조회 실패: %s", artist_id, exc_info=True)
+        logger.warning("아티스트 현지 이름(%s) 조회 실패: %s", locale, artist_id, exc_info=True)
         return None
-    await run_in_threadpool(artist_names.save, db, artist_id, name_ko, source)
-    return name_ko
+    await run_in_threadpool(artist_names.save, db, artist_id, locale, name, source)
+    return name
 
 
 @router.get("/artists/{artist_id}/albums", response_model=list[AlbumSummary])

@@ -1,7 +1,7 @@
 ---
 id: 20261113-1630-i18n-artist-names-ja-en
 title: 아티스트 이름 현지화를 일본어·영어로 확장 (Wikidata)
-status: todo
+status: doing
 priority: medium
 summary: 한국어 전용인 artist_names(Wikidata)를 locale 별 이름으로 넓힌다. iTunes 는 어느 스토어도 아티스트 이름을 현지화하지 않는다
 created: 2026-11-13
@@ -50,3 +50,45 @@ external:
 
 - 2026-11-13: 상위 이슈에서 분할. 앨범·곡 이름 이슈(`20261113-1630-i18n-localized-music-names`)에 의존하지 않지만 locale 전달 통로는 UI 이슈에 의존
 - 2026-12-17: medium 으로 승격, 착수 전 보강(locale 유입, 두 갈래 경로, API 계약, artist_detail 캐시, 마이그레이션)
+- 2026-12-17: 착수(서브에이전트, 브랜치 `issue/20261113-1630-i18n-artist-names-ja-en`). status: doing
+- 2026-12-17: 실측. 표본은 기존 스파이크의 iTunes 아티스트 ID 651명(`_workspace/spike_coverage.json`, 검색어 16종 × 상위 50, iTunes 재검색 없이 ID 재사용)
+  + 그중 골라 낸 K·J·서양 28팀. Wikidata SPARQL 3회(마침 `1 req/min` 임시 제한 중이라 429 3회 → 70초 대기 후 성공), iTunes 9회(JP `entity=album` 다건 lookup, 3.6초 간격, 403·429 0회).
+  판정: Wikidata `ja` 라벨은 **일본 문자(가나·한자)가 있고 iTunes 이름과 다를 때만** 현지 이름. JP 앨범은 일본 문자가 든 **단독 표기**(`&`·`,`·`、`·`×`·`/`·feat 없음) 중 최빈값.
+
+  | 구분 | n | Wikidata 항목 | ja 라벨(일본 문자) | ja 라벨(라틴·같음) | ko 라벨(한글, 참고) |
+  |------|---|---------------|--------------------|--------------------|---------------------|
+  | 전체 651 | 651 | 296 | **243 (37.3%)** | 37 | 265 (40.7%) |
+  | k-pop 50 | 50 | 27 | 3 (6%) | 23 | 20 (40%) |
+  | j-pop 50 | 50 | 15 | 8 (16%) | 6 | 12 (24%) |
+  | 서양 장르(indie·hip hop·punk·electronic·R&B·metal) | 241 | 181 | 168 (69.7%) | 7 | 167 |
+
+  JP 앨범 artistName(최빈) 이 iTunes 원어와 **다른 비율**: 골라 낸 28팀 14/28(50%), j-pop 50 중 14, k-pop 50 중 5(대부분 `JUNG KOOK`·`ido` 같은 대소문자 차이 — 일본 문자 단독표기로 거르면 2).
+  두 경로를 합친 적중(일본 문자 현지 이름): 28팀 15, j-pop 15/50, k-pop 5/50. 둘 다 있을 때 일치 6/7, 불일치 1(`Yumi Arai` — Wikidata 는 지금 이름 `松任谷由実`, 그 iTunes ID 의 JP 앨범은 전부 `荒井由実`).
+
+  | 아티스트(iTunes) | Wikidata ja | JP 앨범 artistName | | 아티스트(iTunes) | Wikidata ja | JP 앨범 artistName |
+  |---|---|---|---|---|---|---|
+  | IU | IU | IU | | The Beatles | ビートルズ | ビートルズ |
+  | BTS | BTS | BTS | | Coldplay | コールドプレイ | コールドプレイ |
+  | NewJeans · aespa · YOASOBI · Aimer | (라틴 그대로) | (라틴 그대로) | | Adele | アデル | アデル |
+  | BLACKPINK · Stray Kids · SEVENTEEN · TWICE | (라틴) | (라틴) | | Billie Eilish | ビリー・アイリッシュ | ビリー・アイリッシュ |
+  | Kenshi Yonezu | 米津玄師 | 米津玄師 | | Ed Sheeran | エド・シーラン | エド・シーラン |
+  | Hikaru Utada | 宇多田ヒカル | 宇多田ヒカル | | Queen | クイーン | クイーン |
+  | OFFICIAL HIGE DANDISM | Official髭男dism | Official髭男dism | | Daft Punk | ダフト・パンク | ダフト・パンク |
+  | Ado | Ado | Ado | | Bruno Mars | ブルーノ・マーズ | ブルーノ・マーズ |
+  | Yumi Arai | 松任谷由実 | **荒井由実** | | Arctic Monkeys | アークティック・モンキーズ | **Arctic Monkeys** |
+  | Tatsuro Yamashita | 山下達郎 | 山下達郎 | | Miki Matsubara | 松原みき | 松原みき |
+  | Eve · Ayase | (항목 없음) | (라틴) | | | | |
+
+  한쪽에만 있던 것: Wikidata 만 — Arctic Monkeys, DAY6 `デイシックス`, TAEMIN `テミン`, JENNIE `ジェニー`, ROSÉ `ロゼ`, J.Y. Park `パク・ジニョン`.
+  JP 앨범만 — Switch `スウィッチ`, ATU `あつ`, Tomoko Aran `亜蘭知子`, Uno `ウーノ`, Manuka `間濘`, SOO-MAN LEE `イ・スマン`.
+  iTunes 이름이 이미 일본어인 아티스트(`加藤和彦`, `宇崎竜童`)는 두 경로 모두 같은 글자를 준다 → 이름 없음으로 본다.
+- 2026-12-17: 설계 결정.
+  - **ja 는 JP 앨범 표기 먼저, 없으면 Wikidata `ja`**(ko 와 순서가 반대). 근거: (1) 일치하지 않은 1건에서 앨범 쪽이 그 iTunes ID 에 맞았다(Wikidata 는 사람 항목이라 지금 이름을 준다).
+    (2) ja 화면의 앨범 카드 `artist_name` 은 이미 JP lookup 표기라 아티스트 제목과 같은 글자가 된다. (3) JP 스토어는 서양 아티스트까지 현지화해서(KR 스토어와 다르다) 앨범 경로가 ko 처럼 좁은 보완이 아니다.
+    ko 경로(Wikidata → KR 순수 한글)는 바꾸지 않았다.
+  - **en 은 조회·저장하지 않는다** — `name_local` 은 항상 null, 원어만 보인다.
+  - **API 필드 `name_ko` → `name_local`** 로 이름을 바꿨다. 의미만 넓히면 ja 화면에서 `name_ko` 에 일본어가 들어가 읽는 사람을 속인다. 프론트는 같은 브랜치에서 함께 고쳤다.
+  - **저장 스키마**: `artist_names` PK 를 `(artist_id, locale)` 로, `name_ko` → `name`. 마이그레이션 `c5a7e2d9f314` 는 기존 행을 지우지 않고 `locale` 을 `'ko'` 로 채운 뒤 컬럼 이름만 바꾼다.
+    downgrade 는 `ko` 가 아닌 행을 지우고 되돌린다(옛 스키마에 둘 자리가 없다). 관계가 없는 독립 표라 cascade 대상 아님(FK 없음).
+  - **`artist_detail` 캐시와의 관계**: `music_cache` payload 에는 현지 이름이 들어가지 않고(서비스 결과만 저장) 응답 직전에 `artist_names` 에서 붙인다 → 키(`artistId`)에 locale 이 필요 없다. 아티스트 레코드 이름은 스토어와 무관하다(실측).
+  - iTunes 이름과 같은 후보는 이름 없음 → 다음 경로로 넘어간다(제목·부제 중복 방지).

@@ -420,14 +420,15 @@ class ITunesMusicService:
             raise HTTPException(status_code=404, detail="아티스트를 찾을 수 없습니다")
         return self._map_artist(results[0])
 
-    async def get_artist_album_artist_names(self, artist_id: str) -> list[str]:
-        """KR 앨범 레코드의 `artistName` 목록 — 한국어 이름 보완용(`services/artist_names.py`).
+    async def get_artist_album_artist_names(self, artist_id: str, country: str = "KR") -> list[str]:
+        """`country` 스토어 앨범 레코드의 `artistName` 목록 — 아티스트 현지 이름용(`services/artist_names.py`).
 
-        앨범 목록 조회(`get_artist_albums`)와 달리 매핑하지 않고 이름만 돌려준다.
+        아티스트 레코드 자신의 이름은 어느 스토어도 현지화하지 않지만, 앨범의 `artistName` 은 스토어 표기를 따른다
+        (KR `우타다 히카루`, JP `宇多田ヒカル`). 앨범 목록 조회(`get_artist_albums`)와 달리 매핑하지 않고 이름만 준다.
         """
         data = await self._request(
             "/lookup",
-            params={"id": artist_id, "entity": "album", "country": "KR", "limit": 20},
+            params={"id": artist_id, "entity": "album", "country": country, "limit": 20},
         )
         return [r["artistName"] for r in data.get("results", []) if r.get("artistName")]
 
