@@ -102,14 +102,21 @@ cd frontend && npm run dev                                      # :3300
   상세는 이슈 `20261113-0641-i18n-en-ja-zh-support`.
 - **`/lookup` 의 `country=KR` 은 반대로 *필요하다* — 이름을 한국어로 주는 유일한 경로다.**
   `Spring Day`→`봄날`, `BTS`→`방탄소년단`, `IU`→`아이유`(`lang=ko_kr` 은 효과 없음).
-  그래서 검색은 US, 이름은 KR lookup 인 2단 구조다(`_localized_search_items`).
-  **단 KR 스토어에 없는 앨범은 통째로 안 온다** — 서양권을 섞은 30건 중 2건(비틀즈)이
-  KR 에서만 누락됐다. `_lookup_chunked` 는 **KR 먼저, 못 찾은 것만 country 없이 한 번 더**
-  부른다. **이 폴백을 지우면 저장된 탑스터의 커버가 조용히 사라진다.**
-  앨범 상세(`get_album_tracks`)만은 `entity=song` 때문에 KR 을 못 써서, 이름만 따로
+  그래서 검색은 US, 이름은 **locale 스토어** lookup 인 2단 구조다(`_localized_search_items`,
+  2026-12-17 부터 ko=KR · ja=JP · en=US — 매핑은 `music_api.py` 의 `LOCALE_LOOKUP_COUNTRY` 한 곳).
+  **단 그 스토어에 없는 앨범은 통째로 안 온다** — 서양권을 섞은 30건 중 2건(비틀즈)이
+  KR 에서만 누락됐고, BTS `LOVE YOURSELF 承 'Her'` 는 JP 에 없다. 그래서 `lookup_chain` 이
+  **못 찾은 것만 다음 스토어로** 넘긴다: ko = KR→생략, ja = JP→생략→KR, en = US→KR.
+  **KR 판 앨범 ID 는 KR lookup 에서만 찾힌다**(aespa Armageddon `1745285216`: JP·US·생략 0건) —
+  ja·en 사슬 끝의 KR 을 빼면 그 ID 로 저장된 탑스터 커버가 ja·en 사용자에게만 조용히 사라진다.
+  JP lookup 은 한국 곡을 한국어로 주지 않는다(US 와 같은 영문).
+  앨범 상세(`get_album_tracks`)만은 `entity=song` 때문에 country 를 못 써서, 이름만 따로
   물어 갈아끼운다(`_localize_names` — `preview_url` 은 절대 덮지 않는다).
-  **이름 규칙을 바꾸면 `music_cache` 의 `album`·`track` 행을 지워야 한다** — 30일 TTL 이라
-  안 지우면 예전 표기가 그대로 산다.
+  **`market` 과 `locale` 은 다르다** — `market` 은 카탈로그 스토어(상세 ② 단계 등), `locale` 은 이름 표기뿐.
+  합쳐서 ② 를 JP 로 보내면 KR 판 앨범이 ja 사용자에게 404 가 된다.
+  캐시 키에 locale 이 들어 있다(`album`·`track` 은 `{id}:{locale}`, 상세는 `{id}:{market}:{locale}`).
+  **이름 규칙을 바꿀 때는 키 형식도 바꾸거나 `music_cache` 의 해당 행을 지워야 한다** — 30일 TTL 이라
+  안 그러면 예전 표기가 그대로 산다.
 
 - **shadcn 프리미티브의 색·크기를 덮을 때는 variant 까지 똑같이 써야 한다.** `cn()` 은
   `twMerge` 라 **variant 가 다르면 다른 그룹**으로 보고 둘 다 남긴다. 그러면 속성 선택자가

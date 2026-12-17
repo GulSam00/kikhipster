@@ -2,6 +2,7 @@
 
 여기 규칙은 깨져도 에러가 안 난다(200 OK + 빈 목록, 영어 이름, 커버 없는 칸). 그래서 테스트로 묶는다.
 - 배치 lookup 은 KR 먼저, **못 찾은 것만** country 없이 한 번 더(`_lookup_chunked`).
+  locale 이 ja·en 이면 JP·US 먼저, 그리고 **KR 판 ID 를 위해 KR 까지** 내려간다(`lookup_chain`).
 - `/search` 는 KR 을 US 로 바꿔 보낸다(`_search_country`).
 - 앨범 상세는 `entity=song` 을 country 없이 부르고, 이름만 KR lookup 으로 갈아끼운다(`_localize_names`).
 - KR 판 ID 앨범 상세는 같은 앨범의 그 밖 판(같은 artistId + 정규화 이름 + trackCount ±2)에서 트랙만 빌려 온다.
@@ -13,10 +14,13 @@ import asyncio
 import httpx
 import pytest
 
-from fake_itunes import KR, US, FakeITunes, album, artist, track
+from fake_itunes import JP, KR, US, FakeITunes, album, artist, track
 from services.music_api import (
     editions_from_tracks,
+    lookup_chain,
+    lookup_country,
     normalize_collection_name,
+    normalize_locale,
     pick_sibling_edition,
 )
 
@@ -100,6 +104,143 @@ def test_lookup_skips_records_of_other_wrapper_type(itunes):
     """`/lookup?id=` 는 앨범·트랙 ID 를 가리지 않고 받는다 — 트랙 조회에 앨범 레코드가 섞이면 안 된다."""
     tracks = run(itunes.service().get_tracks_by_ids([IU_ALBUM]))
     assert tracks == []
+
+
+# ── locale 별 lookup 스토어 (이슈 20261113-1630-i18n-localized-music-names) ──────────
+#
+# 2026-12-17 실측: 이름은 스토어 단위로 현지화된다(宇多田 = KR 우타다 히카루 / JP 宇多田ヒカル /
+# US Hikaru Utada). JP 에는 BTS `Her`(1596529064)가 통째로 없고, KR 판 ID(1745285216)는
+# KR 에서만 찾힌다(JP·US·생략 0건).
+
+UTADA = "1440763349"
+BTS_HER = "1596529064"  # JP 스토어에 없다
+ARMAGEDDON_KR_ONLY = "1745285216"  # KR 에서만 찾힌다
+
+
+@pytest.fixture()
+def multi() -> FakeITunes:
+    fake = FakeITunes()
+    fake.add(album(UTADA, "First Love", "우타다 히카루"), KR)
+    fake.add(album(UTADA, "First Love", "宇多田ヒカル"), JP)
+    fake.add(album(UTADA, "First Love", "Hikaru Utada"), US)
+    fake.add(album(BTS_HER, "LOVE YOURSELF 承 'Her'", "방탄소년단"), KR)
+    fake.add(album(BTS_HER, "LOVE YOURSELF 承 'Her'", "BTS"), US)
+    fake.add(album(ARMAGEDDON_KR_ONLY, "Armageddon - The 1st Album", "aespa"), KR)
+    fake.add(album(BEATLES, "Abbey Road", "The Beatles"), JP, US)
+    return fake
+
+
+@pytest.mark.parametrize(
+    "raw,expected",
+    [("ko", "ko"), ("ja", "ja"), ("en", "en"), ("JA", "ja"), (" en ", "en"),
+     (None, "ko"), ("", "ko"), ("zh", "ko"), ("fr", "ko")],
+)
+def test_unknown_or_missing_locale_falls_back_to_ko(raw, expected):
+    assert normalize_locale(raw) == expected
+
+
+def test_locale_to_lookup_storefront_mapping():
+    assert [lookup_country(l) for l in ("ko", "ja", "en")] == ["KR", "JP", "US"]
+    # ko 는 이 이슈 전과 같은 사슬이다(KR → 생략).
+    assert lookup_chain("ko") == ["KR", None]
+    # ja: 영문(생략)을 KR 표기보다 먼저, KR 판 ID 를 위해 KR 이 마지막.
+    assert lookup_chain("ja") == ["JP", None, "KR"]
+    # en: US 와 생략은 같은 스토어라 생략은 건너뛴다.
+    assert lookup_chain("en") == ["US", "KR"]
+
+
+@pytest.mark.parametrize(
+    "locale,expected",
+    [("ko", "우타다 히카루"), ("ja", "宇多田ヒカル"), ("en", "Hikaru Utada")],
+)
+def test_batch_lookup_names_follow_locale_storefront(multi, locale, expected):
+    (found,) = run(multi.service().get_albums_by_ids([UTADA], locale=locale))
+    assert found["artist_name"] == expected
+    (first,) = multi.calls("/lookup")  # 처음 스토어에서 다 찾으면 폴백 호출은 없다
+    assert first["country"] == lookup_country(locale)
+
+
+def test_ja_fallback_fills_album_missing_in_jp_with_english_then_kr_only_with_kr(multi):
+    """JP 에 없는 한국 앨범은 생략(영문)으로, KR 판 ID 는 KR 로 — 둘 다 빠지면 탑스터 커버가 사라진다."""
+    ids = [UTADA, BTS_HER, ARMAGEDDON_KR_ONLY, BEATLES]
+
+    albums = run(multi.service().get_albums_by_ids(ids, locale="ja"))
+
+    assert [a["id"] for a in albums] == ids  # 하나도 안 빠진다, 요청 순서 유지
+    assert [a["artist_name"] for a in albums] == ["宇多田ヒカル", "BTS", "aespa", "The Beatles"]
+    jp, omitted, kr = multi.calls("/lookup")
+    assert jp["country"] == "JP" and jp["id"].split(",") == ids
+    # 폴백은 **못 찾은 ID 만**. 생략 단계는 entity·country 없이.
+    assert omitted == {"path": "/lookup", "id": f"{BTS_HER},{ARMAGEDDON_KR_ONLY}"}
+    assert kr == {"path": "/lookup", "id": ARMAGEDDON_KR_ONLY, "country": "KR"}
+
+
+def test_en_fallback_reaches_kr_only_album(multi):
+    albums = run(multi.service().get_albums_by_ids([BTS_HER, ARMAGEDDON_KR_ONLY], locale="en"))
+
+    assert [(a["id"], a["artist_name"]) for a in albums] == [
+        (BTS_HER, "BTS"), (ARMAGEDDON_KR_ONLY, "aespa"),
+    ]
+    assert [c.get("country") for c in multi.calls("/lookup")] == ["US", "KR"]
+
+
+def test_ko_keeps_previous_chain_and_does_not_ask_jp(multi):
+    albums = run(multi.service().get_albums_by_ids([UTADA, BEATLES], locale="ko"))
+
+    assert [a["artist_name"] for a in albums] == ["우타다 히카루", "The Beatles"]
+    assert [c.get("country") for c in multi.calls("/lookup")] == ["KR", None]
+
+
+def test_tracks_follow_locale_too(multi):
+    multi.add(track("1542182311", "アンコール", "YOASOBI", "1542182291"), JP, KR)
+    multi.add(track("1542182311", "Encore", "YOASOBI", "1542182291"), US)
+
+    assert run(multi.service().get_tracks_by_ids(["1542182311"], locale="ja"))[0]["name"] == "アンコール"
+    assert run(multi.service().get_tracks_by_ids(["1542182311"], locale="en"))[0]["name"] == "Encore"
+
+
+def _utada_detail(fake: FakeITunes) -> None:
+    fake.album_songs[UTADA] = [
+        track("1440763354", "Movin' On Without You", "Hikaru Utada", UTADA, number=2),
+        track("1440763351", "Automatic", "Hikaru Utada", UTADA, number=1),
+    ]
+    # JP 레코드는 이름만 다르고 미리듣기가 없다 — 덮어쓰면 재생기가 멈춘다.
+    fake.add(track("1440763354", "Movin’ on without you", "宇多田ヒカル", UTADA, preview=None), JP)
+
+
+def test_album_detail_names_come_from_locale_storefront(multi):
+    _utada_detail(multi)
+
+    result = run(multi.service().get_album_tracks(UTADA, market="KR", locale="ja"))
+
+    songs, names = multi.calls("/lookup")
+    assert songs["entity"] == "song" and "country" not in songs  # 트랙 호출엔 country 를 안 얹는다
+    assert names["country"] == "JP" and "entity" not in names
+    assert result["album"]["artist_name"] == "宇多田ヒカル"
+    automatic, movin = result["tracks"]
+    assert automatic["name"] == "Automatic"  # JP 에 없는 곡은 받은 표기 그대로
+    assert (movin["name"], movin["artists"]) == ("Movin’ on without you", ["宇多田ヒカル"])
+    assert movin["preview_url"] == "https://audio.example/1440763354.m4a"  # JP 의 None 으로 안 덮인다
+
+
+def test_album_detail_en_skips_name_lookup(multi):
+    """en 은 ①(생략 = US)이 이미 US 표기라 이름 lookup 을 부르지 않는다."""
+    _utada_detail(multi)
+
+    result = run(multi.service().get_album_tracks(UTADA, market="KR", locale="en"))
+
+    assert [c.get("entity") for c in multi.calls("/lookup")] == ["song"]
+    assert result["album"]["artist_name"] == "Hikaru Utada"
+
+
+def test_album_detail_market_still_finds_kr_only_album_for_ja(multi):
+    """locale 이 ja 여도 ② 는 market(KR)으로 간다 — locale 로 바꾸면 KR 판 앨범이 404 다."""
+    result = run(multi.service().get_album_tracks(ARMAGEDDON_KR_ONLY, market="KR", locale="ja"))
+
+    assert result["album"]["id"] == ARMAGEDDON_KR_ONLY
+    lookups = multi.calls("/lookup")
+    assert lookups[1]["country"] == "KR" and lookups[1]["entity"] == "song"
+    assert lookups[-1]["country"] == "JP" and "entity" not in lookups[-1]
 
 
 # ── _search_country: /search 는 US, lookup 은 KR ──────────────────────────────

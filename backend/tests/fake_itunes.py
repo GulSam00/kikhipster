@@ -8,7 +8,8 @@
 흉내 내는 iTunes 의 동작은 CLAUDE.md 에 적힌 실측 그대로다.
 - `/search` 는 KR 스토어프론트에서 앨범·곡을 **0건** 준다(200 OK). `musicArtist` 만 산다.
 - `/lookup?country=KR` 은 이름을 한국어로 주지만 **KR 스토어에 없는 앨범은 통째로 빠진다.**
-- `/lookup` 에 country 가 없으면 US 스토어다.
+- `/lookup` 에 country 가 없으면 US 스토어다. `country=US` 도 같은 카탈로그를 본다(2026-12-17 실측에서 같았다).
+- `/lookup?country=JP` 는 JP 카탈로그 — 일본어 표기를 주고, **JP 에 없는 한국 앨범·KR 판 ID 는 빠진다.**
 - `entity=song` + `country=KR` 은 collection 만 주고 트랙은 0개다.
 - `entity=album` 은 아티스트 ID 를 받아 아티스트 레코드 + 그 스토어프론트의 앨범들을 준다.
   같은 앨범이 스토어프론트마다 **다른 collectionId** 일 수 있다(KR 판 / 그 밖 판) — 각 스토어에 따로 넣는다.
@@ -20,6 +21,7 @@ import httpx
 from services.music_api import ITunesMusicService
 
 KR = "KR"
+JP = "JP"
 US = None  # country 파라미터를 생략한 요청 = US 스토어프론트
 
 
@@ -99,7 +101,7 @@ class FakeITunes:
 
     def __init__(self) -> None:
         # {스토어프론트: {id: 원본 레코드}} — 같은 ID 가 스토어마다 다른 이름으로 들어 있을 수 있다.
-        self.catalog: dict[str | None, dict[str, dict]] = {KR: {}, US: {}}
+        self.catalog: dict[str | None, dict[str, dict]] = {KR: {}, JP: {}, US: {}}
         # `entity=song` lookup 이 country 없이 돌려줄 수록곡 {album_id: [track 레코드]}
         self.album_songs: dict[str, list[dict]] = {}
         # `/search` 결과 {entity: [레코드]} — KR 이 아닌 스토어프론트에서만 돌려준다.
@@ -136,6 +138,8 @@ class FakeITunes:
         self.requests.append(request)
         params = request.url.params
         country = (params.get("country") or "").upper() or None
+        if country == "US":
+            country = US  # 명시한 US 와 생략은 같은 스토어다
 
         if request.url.path == "/search":
             results = self._search(params.get("entity"), country)
@@ -151,7 +155,7 @@ class FakeITunes:
         return list(self.search_results.get(entity, []))
 
     def _lookup(self, ids: list[str], entity: str | None, country: str | None) -> list[dict]:
-        store = self.catalog.get(country, {}) if country in (KR, US) else {}
+        store = self.catalog.get(country, {})
         if entity is None:
             return [store[i] for i in ids if i in store]
         if entity == "song":

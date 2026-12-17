@@ -76,18 +76,35 @@ def ttl_for(item_type: str) -> float:
     return ITEM_TYPE_TTL_DAYS.get(item_type, DEFAULT_TTL_DAYS)
 
 
-def get_cached(db: Session, item_type: str, ids: list[str]) -> tuple[dict[str, dict], set[str]]:
+def scoped_key(item_id: str, scope: str | None) -> str:
+    """배치 캐시의 `item_id` 컬럼 값. scope(=locale)가 있으면 `"{id}:{scope}"`.
+
+    **배치 캐시(`album`·`track`)는 locale 마다 따로 둔다**(이슈 20261113-1630-i18n-localized-music-names).
+    payload 에 이름이 들어 있어서, 한 키를 공유하면 일본어 이름이 한국어 사용자에게 섞인다.
+    tombstone 도 locale 별이다 — '없음'은 그 locale 의 lookup 사슬(`lookup_chain`) 전체가 못 찾았다는
+    뜻이라 사슬이 다르면 결과도 다를 수 있다.
+
+    locale 을 item_type 이 아니라 item_id 에 붙이는 이유: TTL 표(`ITEM_TYPE_TTL_DAYS`)와 정리가
+    item_type 으로 갈린다. `album_tracks_empty:ja` 같은 타입을 만들면 표에 없어 기본 30일을 받는다.
+    """
+    return f"{item_id}:{scope}" if scope else item_id
+
+
+def get_cached(
+    db: Session, item_type: str, ids: list[str], scope: str | None = None
+) -> tuple[dict[str, dict], set[str]]:
     """만료되지 않은 캐시를 (조회된 것, 없다고 확인된 것) 으로 나눠 돌려준다.
 
-    둘 다 "iTunes를 부를 필요가 없다"는 뜻이지만 TTL이 다르다.
+    둘 다 "iTunes를 부를 필요가 없다"는 뜻이지만 TTL이 다르다. 돌려주는 키는 scope 를 뗀 원래 ID 다.
     """
     if not ids:
         return {}, set()
 
     now = datetime.utcnow()
+    by_key = {scoped_key(i, scope): i for i in ids}
     rows = (
         db.query(MusicCache)
-        .filter(MusicCache.item_type == item_type, MusicCache.item_id.in_(ids))
+        .filter(MusicCache.item_type == item_type, MusicCache.item_id.in_(list(by_key)))
         .all()
     )
 
@@ -97,15 +114,22 @@ def get_cached(db: Session, item_type: str, ids: list[str]) -> tuple[dict[str, d
         ttl = ttl_for(item_type) if r.payload is not None else MISSING_TTL_DAYS
         if r.fetched_at < now - timedelta(days=ttl):
             continue
+        item_id = by_key[r.item_id]
         if r.payload is None:
-            missing.add(r.item_id)
+            missing.add(item_id)
         else:
             # payload가 스키마와 안 맞으면(매핑 로직이 바뀐 경우) 라우터 쪽 검증에서 걸러진다.
-            hits[r.item_id] = r.payload
+            hits[item_id] = r.payload
     return hits, missing
 
 
-def put_cached(db: Session, item_type: str, items: list[dict], requested: list[str]) -> None:
+def put_cached(
+    db: Session,
+    item_type: str,
+    items: list[dict],
+    requested: list[str],
+    scope: str | None = None,
+) -> None:
     """조회 결과를 upsert한다. 요청했는데 안 돌아온 ID는 tombstone(payload NULL)으로 남긴다.
 
     같은 ID가 이미 있으면 payload와 시각을 덮어쓴다 — tombstone이 실제 데이터로
@@ -115,12 +139,17 @@ def put_cached(db: Session, item_type: str, items: list[dict], requested: list[s
     found = {str(item["id"]) for item in items if item.get("id")}
 
     rows = [
-        {"item_type": item_type, "item_id": str(item["id"]), "payload": item, "fetched_at": now}
+        {
+            "item_type": item_type,
+            "item_id": scoped_key(str(item["id"]), scope),
+            "payload": item,
+            "fetched_at": now,
+        }
         for item in items
         if item.get("id")
     ]
     rows += [
-        {"item_type": item_type, "item_id": mid, "payload": None, "fetched_at": now}
+        {"item_type": item_type, "item_id": scoped_key(mid, scope), "payload": None, "fetched_at": now}
         for mid in requested
         if mid not in found
     ]
