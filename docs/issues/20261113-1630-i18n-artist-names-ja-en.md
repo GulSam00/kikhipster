@@ -1,7 +1,7 @@
 ---
 id: 20261113-1630-i18n-artist-names-ja-en
 title: 아티스트 이름 현지화를 일본어·영어로 확장 (Wikidata)
-status: doing
+status: done
 priority: medium
 summary: 한국어 전용인 artist_names(Wikidata)를 locale 별 이름으로 넓힌다. iTunes 는 어느 스토어도 아티스트 이름을 현지화하지 않는다
 created: 2026-11-13
@@ -102,3 +102,4 @@ external:
   - 마이그레이션: `alembic heads` = `c5a7e2d9f314` 단일, `--sql` 오프라인으로 upgrade/downgrade SQL 확인(ADD COLUMN locale DEFAULT 'ko' → DROP DEFAULT → RENAME name_ko→name → PK 교체 / 역순). **실 DB upgrade·downgrade 는 미실행.**
   - 프론트: `tsc --noEmit` OK, `eslint .` 0 error(기존 경고 1), `pnpm test` 54 passed, `pnpm build` 성공.
   - status 는 doing 유지 — 실 PostgreSQL(CI) 통과 확인 후 done.
+- 2026-12-17: PR CI(Postgres 16, Python 3.9)에서 전체 pytest 163 passed — 빈 DB 에 alembic upgrade head(c5a7e2d9f314 포함) 적용 후 복합 PK·locale 쿼리 검증, done. 기존 행이 있는 DB 의 데이터 이전·downgrade 는 CI 로 돌지 않았다(빈 DB 라서) — 로컬 개발 DB 에서 처음 upgrade 할 때 확인
