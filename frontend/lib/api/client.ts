@@ -1,3 +1,4 @@
+import { AUTH_CHANGE_EVENT, createAuthFetcher, type TokenStore } from '@/lib/api/token-refresh';
 import { DEFAULT_LOCALE, isLocale, withLocaleParam, type AppLocale } from '@/lib/domain/locale';
 
 const BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000';
@@ -37,20 +38,44 @@ export class ApiError extends Error {
   }
 }
 
-function getToken(): string | null {
-  if (typeof window === 'undefined') return null;
-  return localStorage.getItem('access_token');
-}
+/**
+ * 토큰은 브라우저의 localStorage 에만 있다. 서버(SSR)에서는 늘 null 이라 갱신도 일어나지 않는다.
+ */
+const browserTokenStore: TokenStore = {
+  getAccessToken: () =>
+    typeof window === 'undefined' ? null : localStorage.getItem('access_token'),
+  getRefreshToken: () =>
+    typeof window === 'undefined' ? null : localStorage.getItem('refresh_token'),
+  setAccessToken: (token) => localStorage.setItem('access_token', token),
+  clear: () => {
+    localStorage.removeItem('access_token');
+    localStorage.removeItem('refresh_token');
+    localStorage.removeItem('user_id');
+  },
+};
+
+/**
+ * 401 → `/api/auth/refresh` → 원 요청 1회 재시도. 동시 401 은 갱신 한 번으로 묶인다.
+ * 갱신이 거절되면 토큰을 지우고 `kikhipster:auth-change` 를 쏴서 Navbar 가 로그인 버튼으로 바뀐다.
+ * 로직은 `token-refresh.ts`(테스트 대상)에 있다.
+ */
+const { authFetch } = createAuthFetcher({
+  // 전역 fetch 를 늦게 읽는다 — 모듈 로드 시점에 묶어 두면 테스트·폴리필이 바꾼 fetch 를 못 본다.
+  fetch: (input, init) => fetch(input, init),
+  baseUrl: BASE_URL,
+  store: browserTokenStore,
+  onAuthLost: () => window.dispatchEvent(new Event(AUTH_CHANGE_EVENT)),
+});
 
 export async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
-  const token = getToken();
   // Content-Type 은 본문이 있을 때만 붙인다. GET 에까지 붙이면 단순 요청 조건이 깨져
   // URL 마다 CORS 프리플라이트(OPTIONS)가 한 번씩 더 나간다 (2026-08-27).
   const hasBody = options?.body != null;
   const url = path.startsWith(LOCALIZED_PREFIX)
     ? withLocaleParam(path, await currentLocale())
     : path;
-  const res = await fetch(`${BASE_URL}${url}`, {
+  // 재시도 때 새 토큰을 실어야 하므로 요청 옵션을 토큰을 받아 만드는 함수로 넘긴다.
+  const res = await authFetch(`${BASE_URL}${url}`, (token) => ({
     ...options,
     // options 를 먼저 펼친다 — 뒤에 두면 호출부가 headers 를 넘기는 순간
     // Authorization 까지 통째로 덮인다.
@@ -59,7 +84,7 @@ export async function apiFetch<T>(path: string, options?: RequestInit): Promise<
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...options?.headers,
     },
-  });
+  }));
   if (!res.ok) throw new ApiError(res.status);
   // DELETE 계열은 204라 본문이 비어 있다. 그대로 res.json() 을 부르면 SyntaxError 가 나서
   // 삭제가 성공했는데도 호출부의 catch 로 떨어진다 — 댓글 삭제가 실제로 그랬다(2026-08-26).

@@ -8,6 +8,15 @@
 
 ## 세션 기록
 
+### 2026-12-15 — `apiFetch` 토큰 자동 갱신 (이슈 20261027-0010, 브랜치 `issue/20261027-0010-api-fetch-token-auto-refresh`)
+
+- 갱신 로직을 `frontend/lib/api/token-refresh.ts` 의 `createAuthFetcher` 로 분리했다. fetch·토큰 저장소·`onAuthLost` 를 주입받아 node 환경 vitest 로 동시 요청까지 재현한다. `client.ts` 는 localStorage 저장소와 `kikhipster:auth-change` 발행만 붙인다. 이벤트 이름 상수도 이 모듈로 옮겨 `Navbar.tsx` 가 가져다 쓴다.
+- 규칙: 토큰을 **실어 보낸** 요청의 401 만 갱신한다. 동시 401 은 진행 중인 갱신 Promise 하나를 같이 기다린다. 응답을 기다리는 사이 다른 요청이 이미 토큰을 바꿨으면 갱신 없이 그 토큰으로 재시도하고, 토큰이 지워졌으면 그대로 401. 재시도는 1회뿐. 갱신 요청은 `apiFetch` 를 거치지 않아 루프가 없다.
+- **판단:** 갱신이 400·401 일 때만 토큰을 지우고 이벤트를 쏜다. 5xx·네트워크 오류는 refresh 토큰이 무효라는 증거가 아니라서 로그아웃시키지 않고 원 401 을 돌려준다. 이슈 문구("갱신 실패 시 토큰 삭제")보다 좁혔다.
+- 로그인 안내는 이벤트 → Navbar 가 로그인 버튼으로 바뀌는 것까지다. 토스트는 붙이지 않았다(client.ts 는 컴포넌트 밖이라 next-intl 메시지를 못 쓴다).
+- 검증: vitest 64 passed(신규 10), `tsc --noEmit` 0 오류, `pnpm lint` 0 errors(기존 `.prettierrc.js` 경고 1). 실제 `client.ts` 연결은 전역 fetch·localStorage 를 대역으로 바꾼 임시 테스트로 확인(커밋 안 함). **실 백엔드·브라우저로는 못 돌렸다** — Docker 데몬·백엔드 venv 없음.
+- 범위 밖: `get_optional_user` 가 만료 토큰을 401 대신 비로그인으로 넘겨 댓글·좋아요·플레이 경로에선 갱신이 안 걸린다 → `20261215-1527-optional-auth-expired-token-silent`.
+
 ### 2026-11-23 — KR 판 앨범 ID 상세 트랙 0개 (이슈 20261119-1455, 브랜치 `issue/20261119-1455-kr-only-album-id-no-tracks`)
 
 - 사용자 결정대로 **A 2단**: ③ 검색 응답에서 collectionId 일치 곡이 없으면 같은 artistId + 정규화 이름 + trackCount ±2 판의 곡(A-1, 추가 호출 0) → 그래도 0곡이면 아티스트 목록(country 없음) 매칭 + `entity=song`(A-2, +2회). 응답 `album` 은 KR 판 ID·이름 그대로. 합작(artistId 불일치) 매칭 안 함. `album_tracks` 는 0곡이면 캐시 안 함(기존 0곡 행은 그대로 — TTL 30일 동안 남는다).
