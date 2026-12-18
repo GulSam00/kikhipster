@@ -27,16 +27,22 @@ class MusicCache(Base):
     #
     #   item_type           | item_id                                  | payload
     #   --------------------|------------------------------------------|---------------------------
-    #   album               | collectionId                             | AlbumSummary
-    #   track               | trackId                                  | TrackSearchItem
+    #   album               | "{collectionId}:{locale}"                | AlbumSummary
+    #   track               | "{trackId}:{locale}"                     | TrackSearchItem
     #   artist_detail       | artistId                                 | ArtistDetail
-    #   album_tracks        | "{albumId}:{market}"                     | AlbumWithTracks
-    #   album_tracks_empty  | "{albumId}:{market}"                     | AlbumWithTracks (tracks=[], TTL 1시간)
+    #   album_tracks        | "{albumId}:{market}:{locale}"            | AlbumWithTracks
+    #   album_tracks_empty  | "{albumId}:{market}:{locale}"            | AlbumWithTracks (tracks=[], TTL 1시간)
     #   artist_albums       | "{artistId}:{market}:{limit}:{singles}"   | {"items": [AlbumSummary]}
     #   artist_top_tracks   | "{artistId}:{market}"                    | {"items": [TrackSearchItem]}
     #
     # 목록류의 item_id에 파라미터를 다 붙이는 이유는 그것들이 응답을 가르기 때문이다 —
     # 하나라도 빠지면 필터를 끈 요청이 켠 결과를 받는다.
+    #
+    # locale(ko|en|ja)은 payload 의 **이름 표기**를 가르므로 이름이 든 타입에만 붙인다
+    # (2026-12-17, 이슈 20261113-1630-i18n-localized-music-names). artist_albums·artist_top_tracks 는
+    # market 스토어가 준 그대로를 담고 이름 현지화는 응답 직전에 배치 캐시로 하므로 locale 이 없다.
+    # 그 전에 locale 없이 적힌 행(`collectionId`, `"{albumId}:{market}"`)은 새 키에 안 걸려
+    # 자연 미스가 되고, purge 가 item_type 별 TTL(30일·1시간, tombstone 1일)로 지운다.
     # TTL은 services/music_cache.py 의 ITEM_TYPE_TTL_DAYS 가 정본이다.
     item_type = Column(String, primary_key=True)
     item_id = Column(String, primary_key=True)

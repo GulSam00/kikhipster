@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from database import get_db
 from services import artist_names
+from services.music_api import DEFAULT_LOCALE, lookup_country, normalize_locale
 from services.music_cache import (
     get_cached,
     get_cached_one,
@@ -43,6 +44,22 @@ class _AlbumListPayload(BaseModel):
 
 class _TrackListPayload(BaseModel):
     items: list[TrackSearchItem]
+
+
+def _request_locale(
+    locale: Optional[str] = Query(
+        DEFAULT_LOCALE,
+        description="UI 언어(ko|en|ja). 앨범·곡 이름을 그 언어 스토어 표기로 준다. 모르는 값은 ko",
+    ),
+) -> str:
+    """프론트 `lib/api/client.ts` 가 `/api/music/*` 마다 붙이는 `?locale=` 을 읽는다.
+
+    **`market` 과 다르다.** `market` 은 어느 스토어의 카탈로그를 보느냐(검색·아티스트 앨범 목록·
+    앨범 상세 ② 단계), `locale` 은 이름을 어느 스토어 표기로 보여 주느냐다. 합치지 않는 이유:
+    KR 판 앨범 ID 는 KR 스토어에만 있어(2026-12-17 실측, JP·US·생략 전부 0건) market 을 locale 에
+    맞춰 JP 로 바꾸면 일본어 사용자에게 그 앨범이 404·빈 목록이 된다.
+    """
+    return normalize_locale(locale)
 
 
 def _parse_ids(raw: str) -> list[str]:
@@ -80,13 +97,17 @@ async def _lookup_with_cache(
     ids: list[str],
     fetch: Callable[[list[str]], Awaitable[list[dict]]],
     model: type[BaseModel],
+    locale: str,
 ) -> list[dict]:
     """캐시에 있는 건 DB에서, 없는 것만 iTunes에서 가져와 요청 순서대로 합친다.
 
     이 라우트들은 async라 동기 Session을 그대로 부르면 이벤트 루프가 막힌다 —
     DB 작업은 run_in_threadpool 로 뺀다.
+
+    캐시는 locale 별이다(`scoped_key`) — payload 의 이름이 locale 스토어 표기라서다.
+    `fetch` 도 같은 locale 로 불러야 한다.
     """
-    hits, known_missing = await run_in_threadpool(get_cached, db, item_type, ids)
+    hits, known_missing = await run_in_threadpool(get_cached, db, item_type, ids, locale)
     cached = _cache_hits(hits, model)
 
     # 캐시에 없고, "없다"고 확인된 것도 아닌 ID만 iTunes에 묻는다.
@@ -95,7 +116,7 @@ async def _lookup_with_cache(
     fetched: list[dict] = []
     if to_fetch:
         fetched = await fetch(to_fetch)
-        await run_in_threadpool(put_cached, db, item_type, fetched, to_fetch)
+        await run_in_threadpool(put_cached, db, item_type, fetched, to_fetch, locale)
 
     merged = dict(cached)
     for item in fetched:
@@ -155,19 +176,28 @@ async def _detail_with_cache(
     return data
 
 
-async def _warm_item_cache(db: Session, item_type: str, items: list[dict]) -> None:
+async def _warm_item_cache(
+    db: Session, item_type: str, items: list[dict], locale: str
+) -> None:
     """검색 결과를 배치 캐시에 미리 적어 둔다.
 
     검색 응답의 항목은 배치 조회 응답과 **같은 스키마**(AlbumSummary / TrackSearchItem)라
     그대로 재사용할 수 있다. 탑스터·월드컵을 만드는 흐름이 늘 "검색 → 고르기 → 저장 →
     목록에서 커버 배치 조회"라서, 여기서 적어 두면 저장 직후의 배치 조회가 캐시에 맞는다.
 
+    **넘기는 항목은 배치 조회의 검증 모델과 같은 모양이어야 한다** — `album` 이면 `AlbumSummary`,
+    `track` 이면 `TrackSearchItem`. 모양이 다르면 데우기 효과가 없을 뿐 아니라 이미 있던 올바른
+    캐시를 덮어 미스로 만든다(앨범 상세의 `TrackItem` 이 그랬다, 이슈 20261112-1548).
+
     `requested` 를 비워 넘기는 게 중요하다 — 넘기면 검색에 안 걸린 ID를 tombstone 으로
     남기는데, 여기서는 "요청한 ID" 자체가 없다.
+
+    **`locale` 은 그 항목의 이름이 실제로 어느 locale 표기인지다** — 다른 locale 칸에 적으면 그
+    언어 사용자에게 엉뚱한 표기가 30일 간다.
     """
     if not items:
         return
-    await run_in_threadpool(put_cached, db, item_type, items, [])
+    await run_in_threadpool(put_cached, db, item_type, items, [], locale)
 
 
 async def _localized_search_items(
@@ -176,8 +206,9 @@ async def _localized_search_items(
     items: list[dict],
     fetch: Callable[[list[str]], Awaitable[list[dict]]],
     model: type[BaseModel],
+    locale: str,
 ) -> list[dict]:
-    """검색 결과의 이름을 한국어로 바꿔 돌려준다.
+    """검색 결과의 이름을 사용자 언어로 바꿔 돌려준다(ko=KR, ja=JP, en=US lookup).
 
     **iTunes 는 검색에서만 영어를 준다.** `/search` 는 KR 스토어프론트에서 앨범·곡을
     0건으로 주기 때문에 US 로 검색할 수밖에 없는데(`music_api.py` 의 `_search_country`),
@@ -199,15 +230,40 @@ async def _localized_search_items(
         return items
 
     resolved = {
-        str(r["id"]): r for r in await _lookup_with_cache(db, item_type, ids, fetch, model)
+        str(r["id"]): r
+        for r in await _lookup_with_cache(db, item_type, ids, fetch, model, locale)
     }
 
+    # lookup 사슬이 못 푼 항목은 받은 표기 그대로 이 locale 칸에 적는다 — 직전에 찍힌 tombstone 을
+    # 덮으려는 것이다(아래). 표기가 그 언어가 아닐 수 있지만, 사슬 전체가 못 찾았으니 더 나은 값이 없다.
     unresolved = [i for i in items if str(i.get("id")) not in resolved]
     if unresolved:
-        await _warm_item_cache(db, item_type, unresolved)
+        await _warm_item_cache(db, item_type, unresolved, locale)
 
     # 검색이 준 순서(= 관련도 순)를 그대로 지킨다.
     return [resolved.get(str(i.get("id")), i) for i in items]
+
+
+async def _localized_listing_items(
+    db: Session,
+    item_type: str,
+    items: list[dict],
+    market: str,
+    fetch: Callable[[list[str]], Awaitable[list[dict]]],
+    model: type[BaseModel],
+    locale: str,
+) -> list[dict]:
+    """`market` 스토어 lookup 으로 받은 목록(아티스트 앨범·곡)을 사용자 언어로 맞춘다.
+
+    목록 payload 의 이름은 `market` 스토어 표기다. 그 스토어가 곧 locale 의 이름 스토어면
+    (기본값 market=KR + ko) **추가 호출 없이** 그대로 배치 캐시에 적고 돌려준다 — 이 이슈 전 동작.
+    다르면(ja·en) 검색 결과와 같은 경로로 이름을 다시 묻는다(`_localized_search_items`, 배치 캐시 경유라
+    두 번째부터 iTunes 0회). market 스토어 표기를 다른 locale 칸에 적지 않는 게 요점이다.
+    """
+    if lookup_country(locale) == market.upper():
+        await _warm_item_cache(db, item_type, items, locale)
+        return items
+    return await _localized_search_items(db, item_type, items, fetch, model, locale)
 
 
 
@@ -217,15 +273,18 @@ async def search_artists(
     q: str = Query(..., min_length=1, description="검색어"),
     market: str = Query("KR", description="마켓 코드 (예: KR, JP, US)"),
     limit: int = Query(20, ge=1, le=50, description="최대 결과 수"),
+    locale: str = Depends(_request_locale),
     db: Session = Depends(get_db),
 ):
     service = request.app.state.music_service
     result = await service.search_artists(q, market=market, limit=limit)
-    # 한국어 이름은 **저장된 것만** 붙인다. 검색 한 번에 외부 호출을 N번 하지 않는다 —
-    # 찾아서 저장하는 건 아티스트 상세를 열 때다(`get_artist_detail`).
+    # 현지 이름은 **저장된 것만** 붙인다. 검색 한 번에 외부 호출을 N번 하지 않는다 —
+    # 찾아서 저장하는 건 아티스트 상세를 그 locale 로 열 때다(`get_artist_detail`).
     items = result.get("items", [])
-    stored = await run_in_threadpool(artist_names.get_stored, db, [str(i["id"]) for i in items])
-    return {**result, "items": [{**i, "name_ko": stored.get(str(i["id"]))} for i in items]}
+    stored = await run_in_threadpool(
+        artist_names.get_stored, db, [str(i["id"]) for i in items], locale
+    )
+    return {**result, "items": [{**i, "name_local": stored.get(str(i["id"]))} for i in items]}
 
 
 @router.get("/search/albums", response_model=SearchAlbumsResponse)
@@ -237,6 +296,7 @@ async def search_albums(
     include_singles: bool = Query(
         True, description='iTunes가 " - Single" / " - EP" 로 표기한 항목을 포함할지'
     ),
+    locale: str = Depends(_request_locale),
     db: Session = Depends(get_db),
 ):
     """앨범 검색. **싱글·EP를 포함해서 준다** (2026-08-31에 제외 → 포함으로 뒤집었다).
@@ -257,19 +317,28 @@ async def search_albums(
         q, market=market, limit=limit, include_singles=include_singles
     )
     items = await _localized_search_items(
-        db, "album", result.get("items", []), service.get_albums_by_ids, AlbumSummary
+        db, "album", result.get("items", []),
+        lambda ids: service.get_albums_by_ids(ids, locale=locale), AlbumSummary, locale,
     )
     return {"items": items, "total": result.get("total", len(items))}
 
 
 @router.get("/artists/{artist_id}", response_model=ArtistDetail)
-async def get_artist_detail(request: Request, artist_id: str, db: Session = Depends(get_db)):
+async def get_artist_detail(
+    request: Request,
+    artist_id: str,
+    locale: str = Depends(_request_locale),
+    db: Session = Depends(get_db),
+):
     """아티스트 상세. 이름·장르는 사실상 불변이라 길게 캐시한다.
 
-    **한국어 이름은 여기서 찾아 저장한다.** 저장된 게 있으면 그대로 쓰고, 없으면 외부(Wikidata →
-    KR 앨범 표기)에서 찾아 `artist_names` 에 적는다. 찾기에 실패해도(외부 장애) 상세 화면은
-    영어 이름으로 정상 응답하고 아무것도 저장하지 않는다 — 다음에 열 때 다시 시도한다.
-    `music_cache` 의 payload 에는 한국어 이름을 섞지 않는다(캐시 30일 vs 이름 영구).
+    **현지 이름(`name_local`)은 여기서 찾아 저장한다.** 그 locale 로 저장된 게 있으면 그대로 쓰고, 없으면
+    외부(ko: Wikidata → KR 앨범 표기, ja: JP 앨범 표기 → Wikidata)에서 찾아 `artist_names` 에 적는다.
+    en 은 찾지 않는다(iTunes 이름이 원어/영문). 찾기에 실패해도(외부 장애) 상세 화면은 원어 이름으로
+    정상 응답하고 아무것도 저장하지 않는다 — 다음에 열 때 다시 시도한다.
+
+    `music_cache` 의 `artist_detail` payload(키 `artistId`)에는 현지 이름을 섞지 않는다 — 그래서 그 키에는
+    locale 이 필요 없다. iTunes 아티스트 레코드는 어느 스토어에서도 이름이 같다(캐시 30일 vs 이름 영구).
     """
     service = request.app.state.music_service
     data = await _detail_with_cache(
@@ -279,23 +348,28 @@ async def get_artist_detail(request: Request, artist_id: str, db: Session = Depe
         lambda: service.get_artist_detail(artist_id),
         ArtistDetail,
     )
-    return {**data, "name_ko": await _korean_name(request, db, artist_id)}
+    name_local = await _local_name(request, db, artist_id, locale, data.get("name", ""))
+    return {**data, "name_local": name_local}
 
 
-async def _korean_name(request: Request, db: Session, artist_id: str) -> str | None:
-    stored = await run_in_threadpool(artist_names.get_stored, db, [artist_id])
+async def _local_name(
+    request: Request, db: Session, artist_id: str, locale: str, original_name: str
+) -> str | None:
+    if locale not in artist_names.LOCAL_NAME_LOCALES:
+        return None
+    stored = await run_in_threadpool(artist_names.get_stored, db, [artist_id], locale)
     if artist_id in stored:
         return stored[artist_id]
     service = request.app.state.music_service
     try:
-        name_ko, source = await artist_names.resolve_ko_name(
-            service._client, artist_id, service.get_artist_album_artist_names
+        name, source = await artist_names.resolve_local_name(
+            service._client, artist_id, locale, original_name, service.get_artist_album_artist_names
         )
     except Exception:
-        logger.warning("아티스트 한국어 이름 조회 실패: %s", artist_id, exc_info=True)
+        logger.warning("아티스트 현지 이름(%s) 조회 실패: %s", locale, artist_id, exc_info=True)
         return None
-    await run_in_threadpool(artist_names.save, db, artist_id, name_ko, source)
-    return name_ko
+    await run_in_threadpool(artist_names.save, db, artist_id, locale, name, source)
+    return name
 
 
 @router.get("/artists/{artist_id}/albums", response_model=list[AlbumSummary])
@@ -307,6 +381,7 @@ async def get_artist_albums(
     include_singles: bool = Query(
         True, description='iTunes가 " - Single" / " - EP" 로 표기한 항목을 포함할지'
     ),
+    locale: str = Depends(_request_locale),
     db: Session = Depends(get_db),
 ):
     """아티스트의 앨범 목록. 앨범 검색과 기본값을 맞춘다 — 싱글·EP를 포함해서 준다.
@@ -314,6 +389,9 @@ async def get_artist_albums(
     **응답을 가르는 파라미터를 전부 캐시 키에 넣는다.** market·limit·include_singles 중
     하나라도 빠지면 필터를 끈 요청이 켠 결과를 받는 식으로 섞인다.
     TTL이 짧은 쪽(LISTING)인 이유는 신보가 나오면 목록이 실제로 바뀌기 때문이다.
+
+    locale 은 키에 넣지 않는다 — 캐시에는 market 스토어가 준 그대로를 두고, 이름은 응답 직전에
+    `_localized_listing_items` 가 locale 별 배치 캐시로 맞춘다.
     """
     service = request.app.state.music_service
     key = f"{artist_id}:{market}:{limit}:{int(include_singles)}"
@@ -328,10 +406,11 @@ async def get_artist_albums(
     cached = await _detail_with_cache(
         db, "artist_albums", key, fetch, _AlbumListPayload
     )
-    items = cached["items"]
     # 목록 항목도 배치 캐시에 적어 둔다 — 아티스트 페이지에서 고른 앨범이 곧 탑스터로 간다.
-    await _warm_item_cache(db, "album", items)
-    return items
+    return await _localized_listing_items(
+        db, "album", cached["items"], market,
+        lambda ids: service.get_albums_by_ids(ids, locale=locale), AlbumSummary, locale,
+    )
 
 
 @router.get("/albums/{album_id}/tracks", response_model=AlbumWithTracks)
@@ -339,6 +418,7 @@ async def get_album_tracks(
     request: Request,
     album_id: str,
     market: str = Query("KR", description="마켓 코드"),
+    locale: str = Depends(_request_locale),
     db: Session = Depends(get_db),
 ):
     """앨범 상세 + 트랙 목록. 발매된 앨범의 트랙 구성은 바뀌지 않아 길게 캐시한다.
@@ -348,18 +428,26 @@ async def get_album_tracks(
     남기면 고쳐진 뒤에도 그 앨범은 한 달 내내 빈 상세로 열린다(KR 판 ID 가 실제로 그랬다).
     반대로 아예 저장하지 않으면 그런 앨범을 열 때마다 iTunes 를 다시 불러 호출 제한을 같이
     쓰는 검색까지 막힌다. 예전에 `album_tracks` 에 저장된 0곡 행은 읽을 때 무시한다.
+
+    **트랙을 `track` 배치 캐시에 적지 않는다**(이슈 20261112-1548). 여기 트랙은 `TrackItem`
+    (`album` 없음)이라 배치 조회의 `TrackSearchItem` 검증을 못 넘는다 — 적어 봐야 데우기 효과가
+    없고, 오히려 배치 조회가 채워 둔 올바른 캐시를 upsert 로 덮어 미스로 만든다. 상세의 `album`
+    으로 재조립하지도 않는다: KR 판 앨범은 트랙을 그 밖 판에서 빌려 오므로(이슈 1455) 곡의 실제
+    `collectionId` 가 상세 `album.id` 와 다르다. 맞춰 적으면 곡이 엉뚱한 앨범을 가리키게 된다.
+
+    **캐시 키는 `{album_id}:{market}:{locale}`** — 응답의 이름이 locale 스토어 표기라서다. `market` 은
+    앨범을 찾는 스토어(② 단계)라 그대로 둔다. 이 규칙 전의 `{album_id}:{market}` 행은 자연 미스.
     """
     service = request.app.state.music_service
     result = await _detail_with_cache(
         db,
         "album_tracks",
-        f"{album_id}:{market}",
-        lambda: service.get_album_tracks(album_id, market=market),
+        f"{album_id}:{market}:{locale}",
+        lambda: service.get_album_tracks(album_id, market=market, locale=locale),
         AlbumWithTracks,
         is_empty=lambda data: not data.get("tracks"),
         empty_item_type="album_tracks_empty",
     )
-    await _warm_item_cache(db, "track", result.get("tracks", []))
     return result
 
 
@@ -368,9 +456,10 @@ async def get_artist_top_tracks(
     request: Request,
     artist_id: str,
     market: str = Query("KR", description="마켓 코드"),
+    locale: str = Depends(_request_locale),
     db: Session = Depends(get_db),
 ):
-    """아티스트의 트랙 목록. 앨범 목록과 같은 이유로 TTL이 짧다."""
+    """아티스트의 트랙 목록. 앨범 목록과 같은 이유로 TTL이 짧고, 같은 방식으로 이름을 locale 에 맞춘다."""
     service = request.app.state.music_service
 
     async def fetch() -> dict:
@@ -379,9 +468,10 @@ async def get_artist_top_tracks(
     cached = await _detail_with_cache(
         db, "artist_top_tracks", f"{artist_id}:{market}", fetch, _TrackListPayload
     )
-    items = cached["items"]
-    await _warm_item_cache(db, "track", items)
-    return items
+    return await _localized_listing_items(
+        db, "track", cached["items"], market,
+        lambda ids: service.get_tracks_by_ids(ids, locale=locale), TrackSearchItem, locale,
+    )
 
 
 @router.get("/search/tracks", response_model=SearchTracksResponse)
@@ -390,13 +480,15 @@ async def search_tracks(
     q: str = Query(..., min_length=1, description="검색어"),
     market: str = Query("KR", description="마켓 코드 (예: KR, JP, US)"),
     limit: int = Query(20, ge=1, le=50, description="최대 결과 수"),
+    locale: str = Depends(_request_locale),
     db: Session = Depends(get_db),
 ):
     """곡 검색. 앨범 검색과 같은 이유로 결과 항목만 배치 캐시에 적어 둔다."""
     service = request.app.state.music_service
     result = await service.search_tracks(q, market=market, limit=limit)
     items = await _localized_search_items(
-        db, "track", result.get("items", []), service.get_tracks_by_ids, TrackSearchItem
+        db, "track", result.get("items", []),
+        lambda ids: service.get_tracks_by_ids(ids, locale=locale), TrackSearchItem, locale,
     )
     return {"items": items, "total": result.get("total", len(items))}
 
@@ -405,6 +497,7 @@ async def search_tracks(
 async def get_tracks_by_ids(
     request: Request,
     ids: str = Query(..., description=f"콤마로 구분된 iTunes 트랙 ID (최대 {MAX_LOOKUP_IDS}개)"),
+    locale: str = Depends(_request_locale),
     db: Session = Depends(get_db),
 ):
     """트랙 ID 목록을 한 번에 조회한다. 존재하지 않는 ID는 결과에서 빠진다.
@@ -414,7 +507,8 @@ async def get_tracks_by_ids(
     track_ids = _parse_ids(ids)
     service = request.app.state.music_service
     return await _lookup_with_cache(
-        db, "track", track_ids, service.get_tracks_by_ids, TrackSearchItem
+        db, "track", track_ids,
+        lambda ids: service.get_tracks_by_ids(ids, locale=locale), TrackSearchItem, locale,
     )
 
 
@@ -422,6 +516,7 @@ async def get_tracks_by_ids(
 async def get_albums_by_ids(
     request: Request,
     ids: str = Query(..., description=f"콤마로 구분된 iTunes 앨범 ID (최대 {MAX_LOOKUP_IDS}개)"),
+    locale: str = Depends(_request_locale),
     db: Session = Depends(get_db),
 ):
     """앨범 ID 목록을 한 번에 조회한다. 앨범 월드컵의 풀·대진, 탑스터 커버 표시용.
@@ -431,5 +526,6 @@ async def get_albums_by_ids(
     album_ids = _parse_ids(ids)
     service = request.app.state.music_service
     return await _lookup_with_cache(
-        db, "album", album_ids, service.get_albums_by_ids, AlbumSummary
+        db, "album", album_ids,
+        lambda ids: service.get_albums_by_ids(ids, locale=locale), AlbumSummary, locale,
     )

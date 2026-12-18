@@ -49,6 +49,59 @@ def _search_country(market: str) -> str:
     return _SEARCH_FALLBACK_COUNTRY if market.upper() in _NO_MUSIC_SEARCH_STOREFRONTS else market
 
 
+# ── 사용자 언어(locale) → 이름을 물어볼 lookup 스토어 (이슈 20261113-1630-i18n-localized-music-names) ──
+#
+# 이름 현지화는 **스토어 단위**다 — 같은 ID 를 어느 스토어에 lookup 하느냐로 표기가 갈린다.
+# `lang=ko_kr`·`lang=ja_jp` 는 효과가 없다. 2026-12-17 실측(album + track 4~5개씩 한 번에 lookup):
+#
+# | 대상 | KR | JP | US | country 생략 |
+# |------|----|----|----|--------------|
+# | IU Palette (1229073300) 아티스트 / `이 지금` | 아이유 / 이 지금 | IU / Dlwlrma | IU / Dlwlrma | US 와 같음 |
+# | BTS LOVE YOURSELF 承 'Her' (1596529064) | 방탄소년단 / 보조개 | **결과 0** | BTS / Dimple | US 와 같음 |
+# | 宇多田 First Love (1440763349) | 우타다 히카루 | 宇多田ヒカル | Hikaru Utada | US 와 같음 |
+# | YOASOBI THE BOOK (1542182291) 곡 | アンコール | アンコール | Encore (로마자) | — |
+# | aespa Armageddon **KR 판** (1745285216) | 1 | **0** | **0** | **0** |
+#
+# - JP 는 한국 곡을 한국어로 주지 않는다(US 와 같은 영문). 일본어 사용자에겐 그게 맞다.
+# - **JP 스토어에 없는 한국 앨범이 있다**(BTS Her 6/6 누락) → country 생략 폴백이 영문으로 채운다.
+# - **KR 판 ID 는 KR 에서만 찾힌다**(JP·US·생략 전부 0). 아티스트 페이지(`market=KR` lookup)와
+#   앨범 상세 ②에서 들어온 ID 라 탑스터에 실제로 저장된다. 그래서 KR 은 모든 locale 의 마지막
+#   폴백이다 — 빠뜨리면 일본어·영어 사용자에게만 그 커버가 조용히 사라진다.
+# - US 와 country 생략은 표본 전부에서 같았다(결과·이름 모두). 그래서 en 은 생략 폴백을 따로 안 탄다.
+SUPPORTED_LOCALES = ("ko", "en", "ja")
+# 프론트 `lib/domain/locale.ts` 의 DEFAULT_LOCALE 과 같아야 한다.
+DEFAULT_LOCALE = "ko"
+LOCALE_LOOKUP_COUNTRY: dict[str, str] = {"ko": "KR", "ja": "JP", "en": "US"}
+# 그 스토어에 없는 ID 를 다시 물어볼 순서. None = country 생략(= US).
+# 생략(영문)을 KR 보다 먼저 둔다 — 일본어 사용자에게 KR 표기(`우타다 히카루`)보다 영문이 낫다.
+_LOOKUP_FALLBACK_COUNTRIES: tuple[str | None, ...] = (None, "KR")
+
+
+def normalize_locale(value: str | None) -> str:
+    """요청의 `locale` 값을 지원 locale 로. 모르는 값·없음은 DEFAULT_LOCALE(`ko`)."""
+    v = (value or "").strip().lower()
+    return v if v in SUPPORTED_LOCALES else DEFAULT_LOCALE
+
+
+def lookup_country(locale: str | None) -> str:
+    """이 locale 의 이름을 주는 lookup 스토어(ko=KR, ja=JP, en=US)."""
+    return LOCALE_LOOKUP_COUNTRY[normalize_locale(locale)]
+
+
+def lookup_chain(locale: str | None) -> list[str | None]:
+    """배치 lookup 이 차례로 물어볼 스토어. 앞 단계에서 못 찾은 ID 만 다음 단계로 간다.
+
+    ko → [KR, 생략] (이 이슈 전과 같다), ja → [JP, 생략, KR], en → [US, KR].
+    """
+    primary = lookup_country(locale)
+    chain: list[str | None] = [primary]
+    for c in _LOOKUP_FALLBACK_COUNTRIES:
+        if c == primary or (c is None and primary == "US"):
+            continue
+        chain.append(c)
+    return chain
+
+
 def _upscale_artwork(url: str | None, size: int = 600) -> str | None:
     """iTunes artworkUrl100을 요청한 해상도로 치환 (공식적으로 지원되는 URL 패턴)."""
     if not url:
@@ -367,14 +420,15 @@ class ITunesMusicService:
             raise HTTPException(status_code=404, detail="아티스트를 찾을 수 없습니다")
         return self._map_artist(results[0])
 
-    async def get_artist_album_artist_names(self, artist_id: str) -> list[str]:
-        """KR 앨범 레코드의 `artistName` 목록 — 한국어 이름 보완용(`services/artist_names.py`).
+    async def get_artist_album_artist_names(self, artist_id: str, country: str = "KR") -> list[str]:
+        """`country` 스토어 앨범 레코드의 `artistName` 목록 — 아티스트 현지 이름용(`services/artist_names.py`).
 
-        앨범 목록 조회(`get_artist_albums`)와 달리 매핑하지 않고 이름만 돌려준다.
+        아티스트 레코드 자신의 이름은 어느 스토어도 현지화하지 않지만, 앨범의 `artistName` 은 스토어 표기를 따른다
+        (KR `우타다 히카루`, JP `宇多田ヒカル`). 앨범 목록 조회(`get_artist_albums`)와 달리 매핑하지 않고 이름만 준다.
         """
         data = await self._request(
             "/lookup",
-            params={"id": artist_id, "entity": "album", "country": "KR", "limit": 20},
+            params={"id": artist_id, "entity": "album", "country": country, "limit": 20},
         )
         return [r["artistName"] for r in data.get("results", []) if r.get("artistName")]
 
@@ -406,8 +460,15 @@ class ITunesMusicService:
             albums = [a for a in albums if not is_single_or_ep(a.get("collectionName", ""))]
         return [self._map_album(a) for a in albums[:want]]
 
-    async def get_album_tracks(self, album_id: str, market: str = "KR") -> dict:
+    async def get_album_tracks(
+        self, album_id: str, market: str = "KR", locale: str = DEFAULT_LOCALE
+    ) -> dict:
         """앨범 트랙 목록 조회 (preview_url 포함).
+
+        **`market` 과 `locale` 은 하는 일이 다르다**(이슈 20261113-1630-i18n-localized-music-names).
+        `market` 은 ② 단계에서 **앨범이 어느 스토어에 있느냐**(KR 판 ID 는 KR 에서만 잡힌다)를
+        정하고, `locale` 은 마지막에 **이름을 어느 스토어 표기로 보여 주느냐**만 정한다. 둘을 합쳐
+        ② 를 JP 로 보내면 KR 판 앨범이 일본어 사용자에게 404 가 된다.
 
         **iTunes lookup은 스토어프론트마다 다르게 답한다** — 세 갈래를 순서대로 탄다.
         2026-08-28 실측:
@@ -524,11 +585,17 @@ class ITunesMusicService:
             })
         tracks.sort(key=lambda t: t["track_number"] or 0)
 
-        await self._localize_names(album, tracks)
+        await self._localize_names(album, tracks, locale)
         return {"album": album, "tracks": tracks}
 
-    async def _localize_names(self, album: dict, tracks: list[dict]) -> None:
-        """앨범 상세의 **표시 이름만** KR 표기로 갈아끼운다 (제자리 수정).
+    async def _localize_names(
+        self, album: dict, tracks: list[dict], locale: str = DEFAULT_LOCALE
+    ) -> None:
+        """앨범 상세의 **표시 이름만** locale 스토어 표기로 갈아끼운다 (제자리 수정).
+
+        스토어는 `lookup_country(locale)` — ko=KR, ja=JP. **en(US)은 부르지 않는다**:
+        ①(country 생략)과 ③(US 검색)이 이미 US 표기이고, US lookup 은 생략과 결과가 같았다
+        (2026-12-17 실측 4건). ② 로 잡힌 KR 판 앨범은 US 에 아예 없어(실측 0건) 물어도 소용없다.
 
         이 경로는 `entity=song` 을 써야 트랙이 오는데, 거기에 `country=KR` 을 얹으면
         트랙이 0개로 잘린다(위 표). 그래서 이름은 따로 물어본다 — `entity` 없는 lookup
@@ -541,6 +608,10 @@ class ITunesMusicService:
 
         실패해도 조용히 넘어간다. 이름이 영어로 남을 뿐 화면은 그대로 뜬다.
         """
+        country = lookup_country(locale)
+        if country == "US":
+            return
+
         ids = [album["id"]] + [t["id"] for t in tracks if t.get("id")]
         ids = [i for i in ids if i]
         if not ids:
@@ -549,10 +620,12 @@ class ITunesMusicService:
         try:
             data = await self._request(
                 "/lookup",
-                params={"id": ",".join(ids[: self.LOOKUP_CHUNK]), "country": self.LOOKUP_COUNTRY},
+                params={"id": ",".join(ids[: self.LOOKUP_CHUNK]), "country": country},
             )
         except Exception:
-            logger.warning("KR 이름 조회 실패, 영문 표기를 유지한다 (album=%s)", album["id"])
+            logger.warning(
+                "%s 이름 조회 실패, 받은 표기를 유지한다 (album=%s)", country, album["id"]
+            )
             return
 
         by_id = {}
@@ -656,16 +729,17 @@ class ITunesMusicService:
     # 여기서 청크로 쪼개 부른다. 여유를 두고 150으로 잡았다.
     LOOKUP_CHUNK = 150
 
-    # 배치 lookup 이 먼저 물어보는 스토어프론트.
+    # 배치 lookup 이 먼저 물어보는 스토어프론트는 사용자 locale 로 정한다(`lookup_chain`,
+    # 모듈 상단). 예전엔 여기 `LOOKUP_COUNTRY = "KR"` 고정이었다.
     #
     # **`/lookup` 은 `/search` 와 반대로 KR 에서 이름을 한국어로 준다.** 2026-09-10 실측:
     # `Spring Day`→`봄날`, `For Lovers Who Hesitate`→`주저하는 연인들을 위해`,
     # `BTS`→`방탄소년단`, `IU`→`아이유`, `Kim Kwang Seok`→`김광석`.
     # 검색 결과 80건 대조에서 **아티스트명은 거의 전부, 곡 제목은 절반가량** 바뀌었고
     # 앨범 제목은 안 바뀌었다(발매사가 등록한 표기라 스토어프론트와 무관).
+    # JP 도 같은 식으로 일본어를 준다(2026-12-17, 모듈 상단 표).
     #
     # `lang=ko_kr` 은 효과가 없다 — 공식 지원이 `en_us`/`ja_jp` 뿐이고 실제로도 응답이 같다.
-    LOOKUP_COUNTRY = "KR"
 
     async def _lookup_pass(
         self, ids: list[str], wrapper_type: str, country: str | None = None
@@ -688,36 +762,44 @@ class ITunesMusicService:
 
         return found
 
-    async def _lookup_chunked(self, ids: list[str], wrapper_type: str) -> dict[str, dict]:
-        """id 목록을 lookup 해 {id: 매핑결과} 를 돌려준다. **KR 먼저, 못 찾은 것만 US 로 한 번 더.**
+    async def _lookup_chunked(
+        self, ids: list[str], wrapper_type: str, locale: str = DEFAULT_LOCALE
+    ) -> dict[str, dict]:
+        """id 목록을 lookup 해 {id: 매핑결과} 를 돌려준다.
 
-        KR 을 먼저 부르는 이유는 이름이 한국어로 오기 때문이다(`LOOKUP_COUNTRY` 주석).
-        **그런데 KR 스토어에 없는 앨범은 통째로 안 온다** — 실측에서 서양권을 섞은 30건 중
-        2건(비틀즈)이 KR 에서만 누락됐다. 그래서 2단이다. 폴백이 없으면 저장된 탑스터의
-        커버가 조용히 사라진다.
+        **locale 스토어 먼저, 못 찾은 것만 다음 스토어로** — `lookup_chain(locale)`:
+        ko → KR, 생략 / ja → JP, 생략, KR / en → US, KR.
 
-        폴백 호출에는 `country` 를 넘기지 않는다(= US). `entity` 도 안 넘긴다 —
-        앨범 lookup 에 `entity=song` 을 얹으면 트랙이 0개로 잘리는 함정이 따로 있다.
-        `trackId`/`collectionId` 는 전역 고유값이라 스토어프론트가 달라도 같은 값이다.
+        locale 스토어를 먼저 부르는 이유는 이름이 그 언어로 오기 때문이다. **그런데 그 스토어에
+        없는 앨범은 통째로 안 온다** — KR 은 서양권 30건 중 2건(비틀즈), JP 는 BTS `Her` 를
+        통째로 누락했다. KR 판 ID(aespa Armageddon 1745285216)는 **KR 에서만** 찾힌다.
+        그래서 여러 단이다. 폴백이 없으면 저장된 탑스터의 커버가 조용히 사라진다.
+
+        폴백 호출에는 `entity` 를 넘기지 않는다 — 앨범 lookup 에 `entity=song` 을 얹으면
+        트랙이 0개로 잘리는 함정이 따로 있다.
         """
-        found = await self._lookup_pass(ids, wrapper_type, self.LOOKUP_COUNTRY)
-
-        missing = [i for i in ids if i not in found]
-        if missing:
-            found.update(await self._lookup_pass(missing, wrapper_type))
-
+        found: dict[str, dict] = {}
+        for country in lookup_chain(locale):
+            missing = [i for i in ids if i not in found]
+            if not missing:
+                break
+            found.update(await self._lookup_pass(missing, wrapper_type, country))
         return found
 
-    async def get_tracks_by_ids(self, track_ids: list[str]) -> list[dict]:
+    async def get_tracks_by_ids(
+        self, track_ids: list[str], locale: str = DEFAULT_LOCALE
+    ) -> list[dict]:
         """트랙 ID 여러 개를 조회한다. 요청 순서를 유지하고, 없는 ID는 결과에서 빠진다."""
         if not track_ids:
             return []
-        found = await self._lookup_chunked(track_ids, "track")
+        found = await self._lookup_chunked(track_ids, "track", locale)
         return [found[i] for i in track_ids if i in found]
 
-    async def get_albums_by_ids(self, album_ids: list[str]) -> list[dict]:
+    async def get_albums_by_ids(
+        self, album_ids: list[str], locale: str = DEFAULT_LOCALE
+    ) -> list[dict]:
         """앨범 ID 여러 개를 조회한다. 앨범 월드컵의 풀·대진 표시에 쓴다."""
         if not album_ids:
             return []
-        found = await self._lookup_chunked(album_ids, "collection")
+        found = await self._lookup_chunked(album_ids, "collection", locale)
         return [found[i] for i in album_ids if i in found]
