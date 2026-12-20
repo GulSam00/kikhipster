@@ -1,7 +1,7 @@
 ---
 id: 20261215-1527-optional-auth-expired-token-silent
 title: 로그인 선택 엔드포인트가 만료 토큰을 조용히 비로그인으로 처리
-status: todo
+status: doing
 priority: high
 summary: get_optional_user 가 만료·무효 토큰을 401 대신 None 으로 넘겨 프론트 자동 갱신이 발동하지 않는다
 created: 2026-12-15
@@ -45,3 +45,4 @@ external:
 
 - 2026-12-15: `20261027-0010-api-fetch-token-auto-refresh` 작업 중 범위 밖으로 발견해 기록
 - 2026-12-20: todo/high 로 승격(사용자), 착수 전 보강(유저 없음 401, 갱신 실패 시 GET 만 토큰 없이 재시도)
+- 2026-12-20: 착수 — `issue/20261215-1527-optional-auth-expired-token-silent` 브랜치
