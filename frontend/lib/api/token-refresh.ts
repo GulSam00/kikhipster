@@ -7,6 +7,7 @@
  *
  * 흐름: 요청 → 401 이고 **토큰을 실어 보냈으면** → `/api/auth/refresh` (동시 401 은 한 번으로 묶음)
  * → 새 토큰으로 원 요청을 **딱 한 번** 재시도. 재시도도 401 이면 그대로 돌려준다(무한 루프 없음).
+ * 갱신이 **로그인 종료**로 끝나면(토큰 삭제) GET·HEAD 만 토큰 없이 한 번 더 보낸다(`retryAnonymously`).
  */
 
 /** 같은 탭에서 로그인 상태가 바뀌었음을 알리는 이벤트. `storage` 이벤트는 다른 탭에서만 온다. */
@@ -101,6 +102,27 @@ export function createAuthFetcher(deps: AuthFetcherDeps): AuthFetcher {
     return inflight;
   }
 
+  /**
+   * 로그인이 끝나 토큰이 지워진 뒤 원 요청을 **토큰 없이** 한 번 더 보낼지.
+   *
+   * 로그인 선택 엔드포인트(댓글 목록·좋아요 상태 등)는 토큰이 무효면 401, 없으면 비로그인으로 답한다
+   * (`20261215-1527-optional-auth-expired-token-silent`). refresh 까지 만료된 사용자에게 원 401 을
+   * 그대로 올리면 예전엔 게스트 화면이던 곳이 에러로 바뀐다 — 그래서 읽기는 비로그인으로 다시 묻는다.
+   *
+   * **안전한 메서드(GET·HEAD)만이다.** 쓰기를 토큰 없이 다시 보내면 로그인 사용자의 댓글이
+   * 게스트 댓글로 저장되는, 백엔드가 막은 바로 그 일이 프론트에서 재현된다. 쓰기는 401 을 그대로
+   * 올리고 호출부가 "로그인이 만료됐다"고 알린다(`isAuthExpired`).
+   */
+  function retryAnonymously(
+    url: string,
+    buildInit: BuildInit,
+    res: Response,
+  ): Promise<Response> | Response {
+    const method = (buildInit(null).method ?? 'GET').toUpperCase();
+    if (method !== 'GET' && method !== 'HEAD') return res;
+    return fetch(url, buildInit(null));
+  }
+
   async function authFetch(url: string, buildInit: BuildInit): Promise<Response> {
     const sent = store.getAccessToken();
     const res = await fetch(url, buildInit(sent));
@@ -110,10 +132,13 @@ export function createAuthFetcher(deps: AuthFetcherDeps): AuthFetcher {
     // 이 요청이 나가 있는 사이 다른 요청이 이미 갱신을 끝냈으면 그 토큰으로 바로 재시도한다.
     // 그 사이 토큰이 아예 지워졌으면(갱신 실패·로그아웃) 다시 갱신하지 않는다 — 이벤트가 겹쳐 나간다.
     const current = store.getAccessToken();
-    if (!current) return res;
+    if (!current) return retryAnonymously(url, buildInit, res);
     const next = current !== sent ? current : await refreshAccessToken();
-    if (!next) return res;
-    return fetch(url, buildInit(next));
+    if (next) return fetch(url, buildInit(next));
+    // 갱신 실패. 토큰이 지워졌으면 로그인이 끝난 것이고(400·401), 남아 있으면 일시 장애(5xx·네트워크)다.
+    // 일시 장애에 비로그인으로 다시 물으면 로그인 사용자에게 게스트 화면을 보여 주게 된다 — 원 401 을 돌려준다.
+    if (store.getAccessToken()) return res;
+    return retryAnonymously(url, buildInit, res);
   }
 
   return { authFetch, refreshAccessToken };

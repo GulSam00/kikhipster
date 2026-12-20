@@ -23,6 +23,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 
 import { useReducedMotion } from '@/lib/hooks/use-reduced-motion';
 
+import { isAuthExpired } from '@/lib/api/client';
 import { getPlay, voteRound } from '@/lib/api/plays';
 import { getRanking } from '@/lib/api/tournaments';
 import { nextMatch, roundMessageValues } from '@/lib/domain/bracket';
@@ -65,6 +66,7 @@ const COVER_PLAY_ICON = 'size-6 sm:size-7';
 export default function PlayPage() {
   const t = useTranslations('Play');
   const tc = useTranslations('Common');
+  const tAuth = useTranslations('Auth');
   const router = useRouter();
   const { playId } = useParams<{ playId: string }>();
 
@@ -152,9 +154,9 @@ export default function PlayPage() {
       setJustPicked(null);
       // 다음 라운드가 새로 만들어졌을 수 있다 — 아직 못 받은 후보만 채운다.
       await loadItems(updated);
-    } catch {
+    } catch (err) {
       setJustPicked(null);
-      toast.error(t('voteFailed'));
+      toast.error(isAuthExpired(err) ? tAuth('sessionExpired') : t('voteFailed'));
     } finally {
       setVoting(false);
     }

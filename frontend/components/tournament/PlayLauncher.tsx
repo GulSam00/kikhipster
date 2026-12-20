@@ -14,6 +14,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 
+import { isAuthExpired } from '@/lib/api/client';
 import { createPlay } from '@/lib/api/tournaments';
 import { cn } from '@/lib/utils';
 
@@ -40,6 +41,7 @@ interface Props {
  */
 export default function PlayLauncher({ tournamentId, availableSizes }: Props) {
   const t = useTranslations('Tournament');
+  const tAuth = useTranslations('Auth');
   const router = useRouter();
   // 가장 큰 강수를 기본값으로 — 풀을 많이 담았으면 그만큼 크게 돌리고 싶을 것이다.
   const [size, setSize] = useState<number>(availableSizes[availableSizes.length - 1] ?? 4);
@@ -56,8 +58,9 @@ export default function PlayLauncher({ tournamentId, availableSizes }: Props) {
       // 로그인 없이도 시작할 수 있다.
       const play = await createPlay(tournamentId, size);
       router.push(`/play/${play.id}`);
-    } catch {
-      toast.error(t('startFailed'));
+    } catch (err) {
+      // 만료 토큰의 401 은 토큰 없이 다시 보내지 않는다(비로그인 판으로 만들어지지 않게).
+      toast.error(isAuthExpired(err) ? tAuth('sessionExpired') : t('startFailed'));
       setLoading(false);
     }
   }

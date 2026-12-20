@@ -39,6 +39,17 @@ export class ApiError extends Error {
 }
 
 /**
+ * 토큰을 실어 보낸 요청이 갱신으로도 살아나지 못해 401 로 끝났는지.
+ *
+ * 쓰기(POST·PUT·DELETE)는 로그인이 끝났을 때 토큰 없이 다시 보내지 않으므로(`token-refresh.ts`
+ * `retryAnonymously`) 401 이 그대로 올라온다. 호출부는 일반 실패 토스트 대신 "로그인이 만료됐다"를
+ * 알리고 입력을 지우지 않는다 — 비로그인으로 바뀐 화면에서 다시 보내거나 다시 로그인할 수 있게.
+ */
+export function isAuthExpired(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 401;
+}
+
+/**
  * 토큰은 브라우저의 localStorage 에만 있다. 서버(SSR)에서는 늘 null 이라 갱신도 일어나지 않는다.
  */
 const browserTokenStore: TokenStore = {

@@ -231,7 +231,8 @@
     "login": "로그인",
     "loginDescription": "소셜 계정으로 간편하게 시작하세요",
     "continueWithGoogle": "Google로 계속하기",
-    "continueWithKakao": "카카오로 계속하기"
+    "continueWithKakao": "카카오로 계속하기",
+    "sessionExpired": "로그인이 만료됐습니다. 다시 로그인해 주세요"
   },
   "Error": {
     "title": "불러오지 못했습니다",

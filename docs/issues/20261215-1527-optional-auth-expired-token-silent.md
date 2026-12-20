@@ -37,12 +37,14 @@ external:
 
 ## 완료 조건
 
-- [ ] 토큰이 있지만 무효·만료면 로그인 선택 엔드포인트도 401 을 낸다(헤더 없음은 그대로 비로그인)
-- [ ] 백엔드 테스트 추가
+- [x] 토큰이 있지만 무효·만료면 로그인 선택 엔드포인트도 401 을 낸다(헤더 없음은 그대로 비로그인)
+- [x] 백엔드 테스트 추가
 - [ ] 만료 토큰으로 댓글 작성 시 갱신 후 로그인 사용자 댓글로 저장되는지 확인
+  (테스트로 대신 검증: 백엔드 `test_comment_with_expired_token_is_401_and_not_saved_as_guest` — 만료 토큰 POST 401·행 0개 → 새 토큰 재시도 시 `user_id` 로 저장 / 프론트 `token-refresh.test.ts` — 401 → 갱신 → 새 토큰 재시도. 백엔드 쪽은 실 PostgreSQL 이 필요해 PR CI 에서 확인. 브라우저 확인은 남음)
 
 ## 로그
 
 - 2026-12-15: `20261027-0010-api-fetch-token-auto-refresh` 작업 중 범위 밖으로 발견해 기록
 - 2026-12-20: todo/high 로 승격(사용자), 착수 전 보강(유저 없음 401, 갱신 실패 시 GET 만 토큰 없이 재시도)
 - 2026-12-20: 착수 — `issue/20261215-1527-optional-auth-expired-token-silent` 브랜치
+- 2026-12-20: 백엔드 — `get_optional_user` 가 헤더 있음 + 무효·만료·없는 유저면 401(`get_current_user` 와 공통 헬퍼). `tests/test_optional_auth.py` 추가(의존성 단위 6건은 DB 없이 수정 전 4실패→통과, 엔드포인트 5건은 실 DB 라 CI 에서). 프론트 — `authFetch` 가 갱신이 로그인 종료로 끝나면 GET·HEAD 만 토큰 없이 재시도, 쓰기는 401 그대로 → 댓글·플레이 생성·투표에서 `Auth.sessionExpired` 토스트(입력 유지), `useMe` 가 `kikhipster:auth-change` 에 반응. vitest 74건 통과. 남은 것: 실 DB 테스트(CI), 브라우저 확인 → `status: doing` 유지

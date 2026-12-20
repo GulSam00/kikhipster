@@ -231,7 +231,8 @@
     "login": "ログイン",
     "loginDescription": "SNSアカウントで簡単に始めましょう",
     "continueWithGoogle": "Googleで続ける",
-    "continueWithKakao": "Kakaoで続ける"
+    "continueWithKakao": "Kakaoで続ける",
+    "sessionExpired": "ログインの有効期限が切れました。もう一度ログインしてください"
   },
   "Error": {
     "title": "読み込めませんでした",

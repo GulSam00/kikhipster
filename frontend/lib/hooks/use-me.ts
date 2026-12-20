@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 
 import { getMe } from '@/lib/api/auth';
+import { AUTH_CHANGE_EVENT } from '@/lib/api/token-refresh';
 
 import type { Me } from '@/types/user';
 
@@ -46,11 +47,18 @@ export function useMe(): Me | null | undefined {
 
   useEffect(() => {
     let alive = true;
-    loadMe().then((m) => {
-      if (alive) setMe(m);
-    });
+    const refresh = () => {
+      loadMe().then((m) => {
+        if (alive) setMe(m);
+      });
+    };
+    refresh();
+    // 자동 갱신이 실패해 토큰이 지워지면(`token-refresh.ts`) 이 화면도 비로그인으로 바뀌어야 한다.
+    // 안 그러면 댓글 폼이 닉네임 칸 없이 남아, 다시 보낸 글이 '익명' 게스트 댓글로 들어간다.
+    window.addEventListener(AUTH_CHANGE_EVENT, refresh);
     return () => {
       alive = false;
+      window.removeEventListener(AUTH_CHANGE_EVENT, refresh);
     };
   }, []);
 
