@@ -19,6 +19,7 @@ import { Input } from '@/components/ui/input';
 
 import { useMe } from '@/lib/hooks/use-me';
 
+import { isAuthExpired } from '@/lib/api/client';
 import {
   createComment,
   deleteComment,
@@ -56,6 +57,15 @@ export default function CommentSection({ targetType, targetId }: Props) {
   const [editText, setEditText] = useState('');
   const me = useMe();
   const t = useTranslations('Comments');
+  const tAuth = useTranslations('Auth');
+
+  /**
+   * 쓰기 실패 토스트. 401 은 로그인이 만료된 것이다 — 쓰기는 토큰 없이 다시 보내지 않으므로
+   * (게스트 댓글로 저장되지 않게) 여기로 올라온다. 입력은 지우지 않는다(성공 시에만 비움).
+   */
+  function failToast(err: unknown, fallback: string) {
+    toast.error(isAuthExpired(err) ? tAuth('sessionExpired') : fallback);
+  }
 
   useEffect(() => {
     listComments(targetType, targetId)
@@ -76,8 +86,8 @@ export default function CommentSection({ targetType, targetId }: Props) {
       );
       setComments((prev) => [...prev, created]);
       setText('');
-    } catch {
-      toast.error(t('createFailed'));
+    } catch (err) {
+      failToast(err, t('createFailed'));
     }
   }
 
@@ -100,8 +110,8 @@ export default function CommentSection({ targetType, targetId }: Props) {
       const updated = await updateComment(targetType, targetId, editingId, content);
       setComments((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
       cancelEdit();
-    } catch {
-      toast.error(t('updateFailed'));
+    } catch (err) {
+      failToast(err, t('updateFailed'));
     }
   }
 
@@ -110,8 +120,8 @@ export default function CommentSection({ targetType, targetId }: Props) {
       await deleteComment(targetType, targetId, commentId);
       setComments((prev) => prev.filter((c) => c.id !== commentId));
       if (editingId === commentId) cancelEdit();
-    } catch {
-      toast.error(t('deleteFailed'));
+    } catch (err) {
+      failToast(err, t('deleteFailed'));
     }
   }
 
@@ -125,8 +135,8 @@ export default function CommentSection({ targetType, targetId }: Props) {
         ),
       );
       toast.success(t('reported'));
-    } catch {
-      toast.error(t('reportFailed'));
+    } catch (err) {
+      failToast(err, t('reportFailed'));
     }
   }
 

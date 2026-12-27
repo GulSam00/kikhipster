@@ -161,8 +161,10 @@ describe('createAuthFetcher', () => {
     expect(state).toEqual({ access: null, refresh: null });
     expect(onAuthLost).toHaveBeenCalledTimes(1);
     expect(server.refreshCalls()).toHaveLength(1);
-    // 데이터 요청 2 + 갱신 1. 갱신 요청의 401 이 다시 갱신을 부르지 않는다.
-    expect(server.calls).toHaveLength(3);
+    // 데이터 요청 2 + 갱신 1 + 토큰 없는 재시도 2(GET 이라). 이 가짜 서버는 로그인 필수 엔드포인트라
+    // 토큰 없는 재시도도 401 이다. 갱신 요청의 401 이 다시 갱신을 부르지 않는다.
+    expect(server.calls).toHaveLength(5);
+    expect(server.calls.slice(3).map((c) => authHeader(c.init))).toEqual([undefined, undefined]);
   });
 
   it('refresh 토큰이 없으면 갱신 요청 없이 로그아웃 처리한다', async () => {
@@ -237,6 +239,8 @@ describe('createAuthFetcher', () => {
       expect((await authFetch(DATA_URL, build)).status).toBe(401);
       expect(state).toEqual({ access: 'old', refresh: 'r1' });
       expect(onAuthLost).not.toHaveBeenCalled();
+      // 일시 장애에는 토큰 없이 다시 묻지 않는다 — 로그인 사용자에게 게스트 화면이 보이게 된다.
+      expect(server.calls.filter((c) => c.url === DATA_URL)).toHaveLength(1);
     }
   });
 
@@ -252,5 +256,105 @@ describe('createAuthFetcher', () => {
 
     expect((await authFetch(DATA_URL, build)).status).toBe(401);
     expect(state.access).toBe('old');
+  });
+
+  describe('갱신이 로그인 종료로 끝났을 때 (20261215-1527)', () => {
+    /**
+     * 로그인 선택 엔드포인트 흉내: 토큰이 없으면 비로그인으로 200, `valid` 면 200, 그 밖의 토큰은 401.
+     * 백엔드 `get_optional_user` 의 계약이다(헤더 없음 → None, 무효 토큰 → 401).
+     */
+    function optionalAuthServer(refreshStatus: number) {
+      const calls: { url: string; init?: RequestInit }[] = [];
+      const fetch = vi.fn<FetchLike>(async (url, init) => {
+        calls.push({ url, init });
+        if (url === REFRESH_URL) return json(refreshStatus);
+        const auth = authHeader(init);
+        if (auth === undefined) return json(200, { viewer: 'guest' });
+        return auth === 'Bearer valid' ? json(200, { viewer: 'me' }) : json(401);
+      });
+      const dataCalls = () => calls.filter((c) => c.url !== REFRESH_URL);
+      return { fetch, calls, dataCalls };
+    }
+
+    const withMethod =
+      (method: string | undefined): BuildInit =>
+      (token) => ({ ...build(token), method });
+
+    it.each(['GET', 'HEAD', undefined])('%s 는 토큰 없이 한 번 더 보낸다', async (method) => {
+      const { store, state } = memoryStore('expired', 'expired-refresh');
+      const server = optionalAuthServer(401);
+      const onAuthLost = vi.fn();
+      const { authFetch } = createAuthFetcher({
+        fetch: server.fetch,
+        baseUrl: BASE,
+        store,
+        onAuthLost,
+      });
+
+      const res = await authFetch(DATA_URL, withMethod(method));
+
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ viewer: 'guest' });
+      expect(state).toEqual({ access: null, refresh: null });
+      expect(onAuthLost).toHaveBeenCalledTimes(1);
+      expect(server.dataCalls().map((c) => authHeader(c.init))).toEqual([
+        'Bearer expired',
+        undefined,
+      ]);
+    });
+
+    it.each(['POST', 'PUT', 'PATCH', 'DELETE', 'post'])(
+      '%s 는 토큰 없이 다시 보내지 않고 401 을 올린다 — 게스트로 저장되지 않게',
+      async (method) => {
+        const { store } = memoryStore('expired', 'expired-refresh');
+        const server = optionalAuthServer(401);
+        const { authFetch } = createAuthFetcher({
+          fetch: server.fetch,
+          baseUrl: BASE,
+          store,
+          onAuthLost: vi.fn(),
+        });
+
+        const res = await authFetch(DATA_URL, withMethod(method));
+
+        expect(res.status).toBe(401);
+        expect(server.dataCalls()).toHaveLength(1);
+      },
+    );
+
+    it('refresh 토큰이 아예 없을 때도(400 과 같은 로그인 종료) GET 은 토큰 없이 다시 보낸다', async () => {
+      const { store } = memoryStore('expired', null);
+      const server = optionalAuthServer(200);
+      const { authFetch } = createAuthFetcher({
+        fetch: server.fetch,
+        baseUrl: BASE,
+        store,
+        onAuthLost: vi.fn(),
+      });
+
+      expect((await authFetch(DATA_URL, build)).status).toBe(200);
+      expect(server.calls.filter((c) => c.url === REFRESH_URL)).toHaveLength(0);
+    });
+
+    it('응답을 기다리는 사이 다른 요청이 로그인을 끝냈으면 GET 은 갱신 없이 토큰 없이 다시 보낸다', async () => {
+      const { store, state } = memoryStore('expired', 'r1');
+      const server = optionalAuthServer(200);
+      const fetch = vi.fn<FetchLike>(async (url, init) => {
+        const res = await server.fetch(url, init);
+        state.access = null; // 첫 응답이 돌아오기 전에 다른 요청의 갱신이 실패해 토큰이 지워짐.
+        return res;
+      });
+      const { authFetch } = createAuthFetcher({ fetch, baseUrl: BASE, store, onAuthLost: vi.fn() });
+
+      expect((await authFetch(DATA_URL, build)).status).toBe(200);
+      expect(server.calls.filter((c) => c.url === REFRESH_URL)).toHaveLength(0);
+      expect(server.dataCalls()).toHaveLength(2);
+
+      // 같은 상황의 POST 는 다시 보내지 않는다.
+      state.access = 'expired';
+      server.calls.length = 0;
+      expect((await authFetch(DATA_URL, withMethod('POST'))).status).toBe(401);
+      expect(server.dataCalls()).toHaveLength(1);
+    });
   });
 });

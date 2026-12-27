@@ -231,7 +231,8 @@
     "login": "Log in",
     "loginDescription": "Get started with your social account",
     "continueWithGoogle": "Continue with Google",
-    "continueWithKakao": "Continue with Kakao"
+    "continueWithKakao": "Continue with Kakao",
+    "sessionExpired": "Your login has expired. Please log in again."
   },
   "Error": {
     "title": "Couldn't load this page",
