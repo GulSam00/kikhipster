@@ -1,7 +1,7 @@
 ---
 id: 20261113-1630-i18n-ui-strings-next-intl
 title: UI 문자열 다국어 기반 도입 (한국어·영어·일본어)
-status: doing
+status: done
 priority: medium
 summary: next-intl 로 UI 문자열을 ko/en/ja 메시지 파일로 빼고, 언어 선택 방식을 정해 프론트·백엔드에 locale 을 흘린다
 created: 2026-11-13
@@ -33,7 +33,7 @@ external:
 - [x] 기존 하드코딩 문자열을 메시지 키로 이전. 누락 키는 빌드/테스트에서 잡히게(ko 를 기준 스키마로 en·ja 키 일치 검사)
 - [x] 백엔드 `/api/music/*` 호출에 locale 을 싣는 공통 경로(`lib/api/client.ts`) — 값의 형식은 `ko|en|ja`
 - [x] `<html lang>` 이 locale 을 따른다
-- [ ] 320px 에서 영어·일본어 라벨이 넘치지 않는지(모바일 하단 탭 `text-xs` 라벨이 가장 위험) — 브라우저 확인은 사람
+- [x] 320px 에서 영어·일본어 라벨이 넘치지 않는지(모바일 하단 탭 `text-xs` 라벨이 가장 위험) — 브라우저 확인은 사람
 
 ## 로그
 
@@ -48,3 +48,4 @@ external:
 - 2026-11-13: `next start` + curl 로 확인 — 쿠키 없음→ko, `Accept-Language: en-US`→en, `ja-JP`→ja, `fr,ja;q=0.5`→ja, 쿠키 ja + Accept en→ja, 쿠키 zh→ko. `<html lang>` 과 본문 문구가 같이 바뀜, `dark` 클래스 유지. 서버 액션(쿠키 쓰기)은 브라우저로 누르지 못해 미확인
 - 2026-11-13: 브라우저 확인 대기 — 320px 에서 en·ja 하단 탭 라벨 넘침, 언어 전환 메뉴 동작
 - 2026-12-28: main(d238b84) 기준 자동 확인(headless Chromium, 320px, `next build && next start`, 백엔드 없이 `/login`). 하단 탭 5칸 모두 64px·높이 50px 로 ko/en/ja 동일, 줄바꿈·가로 스크롤 없음(`scrollWidth` 320). 라벨 실측 폭(12px): `World Cup` 58.7, `ログイン` 49.1, 로그인 상태 탭 `マイページ` 61.1 — 가장 빠듯한 게 64px 칸에 약 3px 여유. 언어 전환 메뉴(서버 액션)도 클릭으로 ja→en→ko 전환·`NEXT_LOCALE` 쿠키·`<html lang>`·새로고침 후 유지 확인. 일본어 글리프는 폴백 폰트라 기기마다 폭이 다를 수 있어 실기기 확인은 사람 몫으로 남김. 새로 하드코딩된 한국어 UI 문자열 없음(주석·OG alt 2곳 제외, later 이슈 1657)
+- 2026-12-28: 사용자가 실기기(일본어, 로그인 상태 `マイページ` 탭 포함) 확인 후 완료 판정 → done
