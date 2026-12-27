@@ -48,3 +48,4 @@ external:
 - 2026-12-20: todo/high 로 승격(사용자), 착수 전 보강(유저 없음 401, 갱신 실패 시 GET 만 토큰 없이 재시도)
 - 2026-12-20: 착수 — `issue/20261215-1527-optional-auth-expired-token-silent` 브랜치
 - 2026-12-20: 백엔드 — `get_optional_user` 가 헤더 있음 + 무효·만료·없는 유저면 401(`get_current_user` 와 공통 헬퍼). `tests/test_optional_auth.py` 추가(의존성 단위 6건은 DB 없이 수정 전 4실패→통과, 엔드포인트 5건은 실 DB 라 CI 에서). 프론트 — `authFetch` 가 갱신이 로그인 종료로 끝나면 GET·HEAD 만 토큰 없이 재시도, 쓰기는 401 그대로 → 댓글·플레이 생성·투표에서 `Auth.sessionExpired` 토스트(입력 유지), `useMe` 가 `kikhipster:auth-change` 에 반응. vitest 74건 통과. 남은 것: 실 DB 테스트(CI), 브라우저 확인 → `status: doing` 유지
+- 2026-12-27: PR CI(Postgres 16, Python 3.9) 백엔드 174 passed(엔드포인트 5건·기존 댓글/좋아요/토너먼트 회귀 포함), 프론트 74 passed → main 머지. 남은 것은 브라우저 확인뿐(만료 토큰 댓글 흐름·토스트·댓글 폼 비로그인 전환) — 사람이 할 항목이라 doing 유지
