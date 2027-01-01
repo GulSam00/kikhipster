@@ -1,7 +1,7 @@
 ---
 id: 20261220-0900-jwt-token-type-not-checked
 title: JWT 디코드가 토큰 종류(access/refresh)를 구분하지 않는다
-status: doing
+status: done
 priority: high
 summary: decode_token 이 type 클레임을 보지 않아 며칠짜리 refresh 토큰이 access 토큰으로, access 토큰이 refresh 로 통한다
 created: 2026-12-20
@@ -46,3 +46,4 @@ type 클레임이 **없는** 토큰(이 수정 전 발급된 access 토큰)은 �
 
 - 2026-12-20: 발견, later 로 기록
 - 2027-01-01: 착수(issue 브랜치). `decode_token` 을 `decode_access_token`/`decode_refresh_token` 으로 나누고 deps·`/refresh` 교체, type 없는 토큰은 거절로 결정. pytest 190 passed
+- 2027-01-01: 완료 조건 3개 확인(pytest 190 passed, vitest token-refresh 20 passed), done
