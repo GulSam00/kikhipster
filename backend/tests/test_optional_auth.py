@@ -18,14 +18,14 @@ from jose import jwt
 
 from config import settings
 from routers.deps import get_optional_user
-from services.auth import create_access_token
+from services.auth import create_access_token, create_refresh_token
 
 GUEST = {"X-Guest-Token": "guest-token-aaaaaaaaaaaaaaaa"}
 
 
 def _expired_token(user_id: str) -> str:
     return jwt.encode(
-        {"sub": user_id, "exp": datetime.utcnow() - timedelta(minutes=1)},
+        {"sub": user_id, "exp": datetime.utcnow() - timedelta(minutes=1), "type": "access"},
         settings.jwt_secret_key,
         algorithm=settings.jwt_algorithm,
     )
@@ -80,8 +80,23 @@ def test_valid_token_returns_user():
         pytest.param(_expired_token("u1"), id="expired"),
         pytest.param("not-a-token", id="garbage"),
         pytest.param(
-            jwt.encode({"sub": "u1"}, "another-secret-that-is-long-enough-012345", algorithm="HS256"),
+            jwt.encode(
+                {"sub": "u1", "type": "access"},
+                "another-secret-that-is-long-enough-012345",
+                algorithm="HS256",
+            ),
             id="wrong-signature",
+        ),
+        # refresh 토큰을 Bearer 에 실으면 로그인 선택 엔드포인트도 401 — 게스트로 넘기지 않는다
+        # (`20261220-0900-jwt-token-type-not-checked`).
+        pytest.param(create_refresh_token("u1"), id="refresh-token"),
+        pytest.param(
+            jwt.encode(
+                {"sub": "u1", "exp": datetime.utcnow() + timedelta(minutes=5)},
+                settings.jwt_secret_key,
+                algorithm=settings.jwt_algorithm,
+            ),
+            id="legacy-untyped",
         ),
     ],
 )

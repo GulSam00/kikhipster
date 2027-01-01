@@ -6,7 +6,7 @@ from config import settings
 from database import get_db
 from models.user import User
 from routers.deps import get_current_user
-from services.auth import create_access_token, create_refresh_token, decode_token, get_or_create_user
+from services.auth import create_access_token, create_refresh_token, decode_refresh_token, get_or_create_user
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -132,7 +132,7 @@ async def refresh_token(request: Request, db: Session = Depends(get_db)):
     refresh = body.get("refresh_token")
     if not refresh:
         raise HTTPException(status_code=400, detail="refresh_token이 필요합니다")
-    user_id = decode_token(refresh)
+    user_id = decode_refresh_token(refresh)
     if not user_id:
         raise HTTPException(status_code=401, detail="유효하지 않은 refresh token입니다")
     user = db.query(User).filter_by(id=user_id).first()

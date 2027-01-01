@@ -6,14 +6,14 @@ from sqlalchemy.orm import Session
 
 from database import get_db
 from models.user import User
-from services.auth import decode_token
+from services.auth import decode_access_token
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
 
 def _user_from_credentials(credentials: HTTPAuthorizationCredentials, db: Session) -> User:
     """토큰을 실어 보낸 요청의 유저. 무효·만료·없는 유저면 401."""
-    user_id = decode_token(credentials.credentials)
+    user_id = decode_access_token(credentials.credentials)
     if not user_id:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="유효하지 않은 토큰입니다")
     user = db.query(User).filter_by(id=user_id).first()
